@@ -258,6 +258,16 @@ class BfabricSampleSelection:
             ),
         )
 
+    def with_plate_samples_as_vials(self) -> BfabricSampleSelection:
+        """Return a selection whose injection-plate residents run as loose vials.
+
+        For samples registered on a plate in B-Fabric that were physically moved to vials.
+        """
+        return replace(
+            self,
+            containers=tuple(replace(container, plates={}) for container in self.containers),
+        )
+
     @property
     def placement(self) -> SamplePlacement:
         """Return where the admitted samples sit and how many entered through lineage."""
