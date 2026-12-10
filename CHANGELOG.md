@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-10
+
 ### Added
 - Portal **Edit Samples** tab offers **Run plate samples as vials** for orders with plate-registered samples, so samples moved off the plate can be queued as a Vial queue.
 
