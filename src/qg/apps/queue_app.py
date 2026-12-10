@@ -587,10 +587,23 @@ def _(entity_id, is_employee, project_table):
 @app.cell
 def _(bfabric, sample_source, selected_orders):
     _container_ids = [container_id for container_id, *_ in selected_orders]
-    sample_selection = bfabric.load_sample_selection(
+    source_selection = bfabric.load_sample_selection(
         _container_ids,
         source=sample_source,
     )
+    return (source_selection,)
+
+
+@app.cell
+def _(source_selection):
+    plates_as_vials = mo.ui.checkbox(label="Run plate samples as vials (samples were moved off the plate)")
+    show_plates_as_vials = source_selection.composition.has_plates
+    return plates_as_vials, show_plates_as_vials
+
+
+@app.cell
+def _(plates_as_vials, source_selection):
+    sample_selection = source_selection.with_plate_samples_as_vials() if plates_as_vials.value else source_selection
     all_plates = sample_selection.plates
     container_has_plates, container_has_vials = sample_selection.composition
     return all_plates, container_has_plates, container_has_vials, sample_selection
@@ -887,13 +900,15 @@ def _(all_plates, generations_select, plates_select, queue_type_field, selected_
 def _(
     generation_error,
     name_suffix,
+    plates_as_vials,
     sample_df,
     sample_mode_selector,
     samples_editor,
     samples_table,
     selected_orders,
+    show_plates_as_vials,
 ):
-    sample_selection_content = shared.render_sample_selection_content(
+    _samples_content = shared.render_sample_selection_content(
         sample_df=sample_df,
         selected_orders=selected_orders,
         name_suffix=name_suffix,
@@ -904,6 +919,9 @@ def _(
         notice=(
             mo.callout(mo.md(f"**Generation Error:** {generation_error}"), kind="danger") if generation_error else None
         ),
+    )
+    sample_selection_content = (
+        mo.vstack([plates_as_vials, _samples_content]) if show_plates_as_vials else _samples_content
     )
     return (sample_selection_content,)
 
