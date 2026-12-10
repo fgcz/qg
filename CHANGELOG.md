@@ -9,6 +9,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 - Portal **Edit Samples** tab offers **Run plate samples as vials** for orders with plate-registered samples, so samples moved off the plate can be queued as a Vial queue.
 
+### Fixed
+- Locked dependencies with known vulnerabilities upgraded (authlib, joserfc, urllib3, certifi; dev: virtualenv, filelock, msgpack).
+
 ## [0.13.2] - 2026-10-27
 
 ### Added
