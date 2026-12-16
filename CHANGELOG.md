@@ -7,7 +7,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
-- Allow B-Fabric plate samples moved to vials to run as a Vial queue.
 - Guide configuration edits through their prerequisites and offer draft-aware reference choices in tables and TOML.
 - Create missing configuration entries from unresolved table references and return to the original cell.
 
@@ -24,6 +23,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 - Browser launchers select another port when the default is occupied. Repeated editor preview launches reopen the matching server.
+- Read authenticated B-Fabric requests correctly and scope session cookies to the configured portal paths.
+
+## [0.14.0] - 2026-12-10
+
+### Added
+- Portal **Edit Samples** tab offers **Run plate samples as vials** for orders with plate-registered samples, so samples moved off the plate can be queued as a Vial queue.
+
+### Fixed
+- Locked dependencies with known vulnerabilities upgraded (authlib, joserfc, urllib3, certifi; dev: virtualenv, filelock, msgpack).
 
 ## [0.13.2] - 2026-10-27
 

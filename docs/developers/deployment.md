@@ -42,6 +42,8 @@ via the `portal` dependency-group (`[tool.uv] default-groups`) — required for 
 B-Fabric auth, LIMS loading, and workunit-upload features. The standalone local
 app (`qg-app-local`) runs independently and needs no extra. The image bundles the Lit frontend at build time. Uvicorn serves the application and its static assets.
 
+For an additional portal deployment, set `QG_MOUNT_PATH` on each service to its public URL prefix without a trailing slash. Use the same prefix for Uvicorn's `--root-path` and strip it in Caddy. The application uses `QG_MOUNT_PATH` to scope the B-Fabric session cookie. The default prefixes are `/queue-gen` for the queue and `/queue-gen-editor` for the editor.
+
 ### Config editor secrets
 
 The editor opens MRs as the project access token on [`gitlab.bfabric.org/bioinformatics/qg`](https://gitlab.bfabric.org/bioinformatics/qg) (role: Developer, scope: `api`). The requesting employee's login is recorded in the commit message and MR description. Those MRs are merged and carried back to GitHub by `make sync` — see [GitHub/GitLab sync](forge_sync.md).

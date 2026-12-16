@@ -1,6 +1,6 @@
 [project]
 name = "ms-qg"
-version = "0.14.0"
+version = "0.15.0"
 description = "Queue generation system for mass spectrometry instruments. Generates sample queues with QC injections for XCalibur, Chronos, and Hystar, with B-Fabric LIMS integration for sample loading and workunit upload."
 readme = "README.md"
 license = "Apache-2.0"
@@ -50,7 +50,7 @@ Changelog = "https://github.com/fgcz/qg/blob/main/CHANGELOG.md"
 # FGCZ B-Fabric portal extra: auth, LIMS sample loading, workunit upload, and the
 # GitLab-deployed launcher. The core install (and the local upload app) need none of it.
 bfabric = [
-    "bfabric>=1.16.1",
+    "bfabric>=1.24.2",
     # bfabric_asgi_auth and bfabric_rest_proxy are imported by src/qg/ at runtime
     # but are not published on PyPI, so uv resolves them from [tool.uv.sources] and
     # `pip install ms-qg[bfabric]` needs those git sources too (see docs/bfabric.md).
@@ -70,9 +70,9 @@ bfabric = [
 default-groups = ["dev", "portal"]
 
 [tool.uv.sources]
-bfabric = { git = "https://github.com/fgcz/bfabricPy", subdirectory = "bfabric", rev = "main" }
-bfabric-asgi-auth = { git = "https://github.com/fgcz/bfabricPy", subdirectory = "bfabric_asgi_auth", rev = "main" }
-bfabric-rest-proxy = { git = "https://github.com/fgcz/bfabricPy", subdirectory = "bfabric_rest_proxy", rev = "main" }
+bfabric = { git = "https://github.com/fgcz/bfabricPy", subdirectory = "bfabric", tag = "bfabric/1.24.2" }
+bfabric-asgi-auth = { git = "https://github.com/fgcz/bfabricPy", subdirectory = "bfabric_asgi_auth", tag = "bfabric/1.24.2" }
+bfabric-rest-proxy = { git = "https://github.com/fgcz/bfabricPy", subdirectory = "bfabric_rest_proxy", tag = "bfabric/1.24.2" }
 
 [build-system]
 requires = ["hatchling>=1.27"]

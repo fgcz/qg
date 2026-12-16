@@ -132,7 +132,7 @@ def resolve_app_session(request: Any, *, allow_unauthenticated: bool) -> AppSess
     user = BfabricUser(SessionData(**session_dict)) if session_dict else None
     if isinstance(user, BfabricUser) and user.is_authenticated:
         client = user.get_bfabric_client()
-        feeder_client = make_feeder_client(request.meta["app_config"], user.instance)
+        feeder_client = make_feeder_client(meta["app_config"], user.instance)
         try:
             employee = _check_is_employee(client, feeder_client)
         except Exception as exc:
