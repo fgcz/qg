@@ -90,6 +90,7 @@ export class QueuePage extends PageElement {
   private orderFilter = ''
   private source = ''
   private orderSelection: OrderSelection | null = null
+  private platesAsVials = false
   private generations: number[] = []
   private plates: number[] = []
   private placement: Placement | null = null
@@ -161,6 +162,7 @@ export class QueuePage extends PageElement {
     try {
       const run = await post<Run>('api/queue/runs', {
         combination: combo, rows, selection_id: this.orderSelection?.id ?? '',
+        plates_as_vials: this.platesAsVials,
         date: this.date, user: this.user, queue_name: this.queueName, polarity: this.polarity,
         method: this.method, randomization: this.randomization, inj_vol: this.injVol,
         qc_frequency: this.qcFrequency, start_tray: this.startTray, start_position: this.startPosition,
@@ -357,6 +359,7 @@ export class QueuePage extends PageElement {
     this.placement = null
     this.samples = []
     this.orderSelection = null
+    this.platesAsVials = false
     this.modes = []
     this.sourceLoading = Boolean(this.selectedOrders.length)
     this.reconcile()
@@ -382,6 +385,19 @@ export class QueuePage extends PageElement {
     this.requestUpdate()
   }
 
+  private setPlatesAsVials (checked: boolean): void {
+    const selection = this.orderSelection
+    if (!selection?.modes.includes('Plate')) return
+    this.samplesRevision++
+    this.platesAsVials = checked
+    this.modes = checked ? ['Vial'] : selection.modes
+    this.placement = null
+    this.samples = []
+    this.sourceLoading = false
+    this.reconcile()
+    if (this.selection.queue_type) void this.loadOrderSamples()
+  }
+
   private async loadOrderSamples (): Promise<void> {
     const revision = ++this.samplesRevision
     this.sourceError = ''
@@ -391,7 +407,7 @@ export class QueuePage extends PageElement {
     try {
       const data = await post<{ rows: Row[], placement: Placement }>('api/orders/samples', {
         selection_id: this.orderSelection?.id, queue_type: this.selection.queue_type,
-        generations: this.generations, plate_ids: this.plates
+        generations: this.generations, plate_ids: this.plates, plates_as_vials: this.platesAsVials
       })
       if (revision === this.samplesRevision) {
         this.placement = data.placement
@@ -701,7 +717,12 @@ export class QueuePage extends PageElement {
     if (this.tab === 'Valid combinations') return this.combinations()
     if (this.tab === 'Edit samples' && !this.replaying) {
       const suffixOptions = this.data.technology[this.selection.tech_area ?? '']?.suffixes ?? defaultSuffixes
-      return html`<qg-sample-table .rows=${this.samples} .suffix=${this.suffix} .suffixOptions=${suffixOptions}
+      return html`${this.orderSelection?.modes.includes('Plate') ? html`<div class="result-bar">
+          <label class="check-row"><input type="checkbox" .checked=${this.platesAsVials} @change=${(event: Event) => {
+            this.setPlatesAsVials((event.currentTarget as HTMLInputElement).checked)
+          }}>Run plate samples as vials</label>
+        </div>` : nothing}
+        <qg-sample-table .rows=${this.samples} .suffix=${this.suffix} .suffixOptions=${suffixOptions}
           .portal=${this.data.mode === 'portal'} @samples-change=${() => this.schedule()}
           @sample-suffix-change=${(event: CustomEvent<string>) => { this.suffix = event.detail; this.schedule() }}>
         </qg-sample-table>

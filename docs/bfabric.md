@@ -26,11 +26,13 @@ facility QC samples that were not ordered, from entering the user-sample queue
 accidentally.
 
 Choose **All container samples** to include every sample in the container. Both
-sources keep each sample's physical placement: plate-resident samples stay Plate
+sources default to the recorded placement: plate-resident samples stay Plate
 samples with their grid position, standalone samples are Vials, so the Queue Type
 offered is Plate, Vial, or both for either source. The sample table shows the
 B-Fabric sample-type counts for the active choice. The selected sampler does not
 alter the Queue Type choices derived from the source.
+
+If samples were physically moved from an injection plate to vials, select **Run plate samples as vials** in **Edit samples**. The portal switches to a Vial queue and assigns positions using the selected sampler and starting well. Clear the checkbox to restore the recorded plate positions.
 
 Below the selection banner one line reports the sample types and the placement of
 the admitted samples: how many sit on injection plates (run as Plate), how many sit

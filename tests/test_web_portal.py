@@ -135,6 +135,44 @@ def test_mixed_order_sources_preserve_placement_and_allow_plate_filter(portal):
     assert {row["plate_id"] for row in response.json()["rows"]} == {50003}
 
 
+def test_converted_queue_uses_only_samples_from_the_authorized_selection(portal):
+    selected, plate_rows = admitted_rows(portal, [37180])
+    filters = {
+        "selection_id": selected["id"],
+        "queue_type": "Vial",
+        "generations": [item["id"] for item in selected["generations"]],
+        "plate_ids": [],
+        "plates_as_vials": True,
+    }
+    response = portal.post("/api/orders/samples", json=filters)
+    assert response.status_code == 200, response.text
+    rows = response.json()["rows"]
+    assert {row["sample_id"] for row in rows} == {row["sample_id"] for row in plate_rows}
+    assert response.json()["placement"]["on_plate"] == 0
+    assert portal.post("/api/orders/samples", json={**filters, "queue_type": "Plate"}).status_code == 422
+
+    combo = choose_combo(
+        portal.get("/api/bootstrap").json(),
+        tech_area="Proteomics",
+        instrument="ASTRAL_1",
+        sampler="Vanquish",
+        queue_type="Vial",
+        plate_layout="Vanquish_54",
+        pattern_name="standard",
+        qc_layout_name="standard",
+    )
+    draft = queue_draft(combo, rows, selection_id=selected["id"])
+    assert portal.post("/api/queue/runs", json=draft).status_code == 403
+    draft["plates_as_vials"] = True
+    run = portal.post("/api/queue/runs", json=draft)
+    assert run.status_code == 200, run.text
+    assert run.json()["parameters"]["queue_type"] == "Vial"
+    assert len([row for row in run.json()["raw"] if row["slot_kind"] == "user"]) == len(plate_rows)
+
+    rows[0]["sample_id"] = 99999999
+    assert portal.post("/api/queue/runs", json=draft).status_code == 403
+
+
 def test_portal_handles_multiple_orders_and_over_capacity(portal):
     draft = plate_draft(portal, [37180, 37181])
     draft["method"] = {}

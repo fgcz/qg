@@ -15,7 +15,7 @@ from qg import __version__
 from qg.apps._bfabric_auth import apply_bfabric_auth
 from qg.apps.integrations.bfabric_workunit import gather_workunit_parameters
 from qg.apps.queue_app_shared import generation_label
-from qg.bfabric_samples import BfabricSampleSelection, SampleSource
+from qg.bfabric_samples import BfabricSampleSelection, SamplePlacement, SampleSource
 from qg.bfabric_utils import AppSession, SessionError, resolve_app_session
 from qg.cli.find_projects import ContainerCache
 from qg.web.queue import QueueAccess, QueueDraft, QueueMode, QueueService, Run, queue_routes
@@ -35,6 +35,11 @@ class SampleFilter(BaseModel):
     queue_type: QueueMode
     generations: list[int]
     plate_ids: list[int]
+    plates_as_vials: bool = False
+
+
+class PortalQueueDraft(QueueDraft):
+    plates_as_vials: bool = False
 
 
 class UploadTarget(BaseModel):
@@ -75,12 +80,18 @@ class OrderSelection:
     containers: tuple[int, ...]
     selection: BfabricSampleSelection
 
-    def table(self, selection: SampleFilter) -> pl.DataFrame:
-        narrowed = self.selection.restricted_to_generations(selection.generations)
-        if selection.queue_type == "Vial":
-            return narrowed.vial_samples().table
-        plates = {self.containers[0]: frozenset(selection.plate_ids)} if selection.plate_ids else {}
-        return narrowed.plate_samples(plate_ids=plates).table
+    def samples(self, filters: SampleFilter) -> tuple[pl.DataFrame, SamplePlacement]:
+        narrowed = self.selection.restricted_to_generations(filters.generations)
+        if filters.plates_as_vials:
+            if filters.queue_type != "Vial":
+                raise HTTPException(422, "Choose a Vial queue to run plate samples as vials.")
+            narrowed = narrowed.with_plate_samples_as_vials()
+        if filters.queue_type == "Vial":
+            rows = narrowed.vial_samples().table
+        else:
+            plates = {self.containers[0]: frozenset(filters.plate_ids)} if filters.plate_ids else {}
+            rows = narrowed.plate_samples(plate_ids=plates).table
+        return rows, narrowed.placement
 
 
 def _check_samples(rows: pl.DataFrame, admitted: pl.DataFrame, mode: QueueMode) -> None:
@@ -162,8 +173,8 @@ def _order_routes(
     @router.post("/api/orders/samples")
     def samples(filters: SampleFilter, request: Request, current: Annotated[AppSession, Depends(session)]):
         selected = selections.get(_owner(current, request), filters.selection_id)
-        placement = selected.selection.restricted_to_generations(filters.generations).placement
-        return {"rows": selected.table(filters).to_dicts(), "placement": placement._asdict()}
+        rows, placement = selected.samples(filters)
+        return {"rows": rows.to_dicts(), "placement": placement._asdict()}
 
     return router
 
@@ -222,17 +233,18 @@ def portal_app(
     app.include_router(_order_routes(service, session, selections, all_projects, container_type))
 
     @app.post("/api/queue/runs")
-    def generate(draft: QueueDraft, request: Request, current: Annotated[AppSession, Depends(session)]):
+    def generate(draft: PortalQueueDraft, request: Request, current: Annotated[AppSession, Depends(session)]):
         owner = _owner(current, request)
         source = selections.get(owner, draft.selection_id)
         mode = draft.combination.queue_type
         rows = draft.sample_frame()
-        admitted = source.table(
+        admitted, _ = source.samples(
             SampleFilter(
                 selection_id=draft.selection_id,
                 queue_type=mode,
                 generations=list(source.selection.generation_counts),
                 plate_ids=[],
+                plates_as_vials=draft.plates_as_vials,
             )
         )
         _check_samples(rows, admitted, mode)

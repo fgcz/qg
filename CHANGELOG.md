@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Allow B-Fabric plate samples moved to vials to run as a Vial queue.
 - Guide configuration edits through their prerequisites and offer draft-aware reference choices in tables and TOML.
 - Create missing configuration entries from unresolved table references and return to the original cell.
 

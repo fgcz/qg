@@ -475,6 +475,23 @@ def test_derived_sample_with_parent_outside_the_container_stays_excluded() -> No
     assert selection.containers[0].included_ids == frozenset({1})
 
 
+def test_plate_samples_as_vials_moves_plate_residents_to_the_vial_table() -> None:
+    client = _client(
+        samples={10: [_sample(1), _sample(2), _sample(3)]},
+        plates={10: {_uri("plate", 20): _Plate([_sample(2, grid_position="A1"), _sample(1, grid_position="B1")])}},
+    )
+    selection = BfabricHelper(client).load_sample_selection([10], source=SampleSource.CONTAINER)
+
+    as_vials = selection.with_plate_samples_as_vials()
+
+    assert as_vials.composition == ContainerComposition(has_plates=False, has_vials=True)
+    assert as_vials.placement == SamplePlacement(on_plate=0, in_storage=0, loose=3, derived=0)
+    assert as_vials.plates == {10: {}}
+    assert as_vials.vial_samples().table["sample_id"].to_list() == [1, 2, 3]
+    assert as_vials.plate_samples(plate_ids={}).table.is_empty()
+    assert selection.composition == ContainerComposition(has_plates=True, has_vials=True)
+
+
 def test_placement_counts_injection_plate_storage_box_loose_and_derived_samples() -> None:
     """Ordered samples 1, 2 sit in a storage box; child 3 is on an injection plate; child 4 is loose."""
     client = _client(

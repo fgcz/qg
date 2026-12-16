@@ -5,7 +5,7 @@ import re
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.gui.queue_browser import choose, expect_included, open_portal, tab
+from tests.gui.queue_browser import choose, expect_included, open_portal, parameters, tab, vanquish
 
 pytestmark = pytest.mark.bfabric
 CHILD_ORDER = {"entity_id": 37170, "entity_class": "Order", "scenario": "scenario_child_samples"}
@@ -122,6 +122,46 @@ def test_single_placement_controls_queue_type_and_available_hardware(
     expect(instruments.get_by_role("option", name=instrument, exact=True)).to_have_count(1)
     if mode == "Plate":
         expect(instruments.get_by_role("option", name="LUMOS_2", exact=True)).to_have_count(0)
+
+
+def test_plate_order_can_generate_a_vial_queue_and_restore_plate_placement(page: Page, portal_url: str):
+    open_portal(page, portal_url, 37180)
+    vanquish(page)
+    page.get_by_label("Queue name", exact=True).fill("converted")
+    expect_included(page, 12)
+    samples = page.get_by_role("grid", name="Sample selection")
+    queue_type = page.get_by_label("Queue type", exact=True)
+    convert = page.get_by_role("checkbox", name="Run plate samples as vials", exact=True)
+    expect(queue_type).to_have_value("Plate")
+    expect(queue_type.get_by_role("option", name="Vial", exact=True)).to_have_count(0)
+    expect(samples.get_by_label("Filter Well", exact=True)).to_be_visible()
+
+    convert.check()
+    expect(queue_type).to_have_value("Vial")
+    expect(queue_type.get_by_role("option", name="Plate", exact=True)).to_have_count(0)
+    expect_included(page, 12)
+    expect(samples.get_by_label("Filter Well", exact=True)).to_have_count(0)
+    expect(page.get_by_text("0 on injection plates · 0 in storage boxes · 12 loose", exact=False)).to_be_visible()
+    expect(page.get_by_role("group", name="Plates (first order)")).to_have_count(0)
+    choose(page, "Starting well", "B2")
+
+    saved = parameters(page)
+    assert saved["parameters"]["queue_type"] == "Vial"
+    assert saved["parameters"]["queue_name"] == "converted"
+    assert saved["parameters"]["start_position"] == "B2"
+    assert len(saved["queue"]["samples"]) == 12
+
+    tab(page, "Edit samples")
+    convert.uncheck()
+    expect(queue_type).to_have_value("Plate")
+    expect_included(page, 12)
+    expect(samples.get_by_label("Filter Well", exact=True)).to_be_visible()
+
+
+def test_vial_order_does_not_offer_plate_conversion(page: Page, portal_url: str):
+    open_portal(page, portal_url, 37182)
+    expect_included(page, 1)
+    expect(page.get_by_role("checkbox", name="Run plate samples as vials", exact=True)).to_have_count(0)
 
 
 @pytest.mark.parametrize("containers, technology", [((37183,), "Metabolomics"), ((37180, 37182), "Proteomics")])
