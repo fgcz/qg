@@ -72,9 +72,10 @@ def test_selected_orders_stay_at_the_top_through_sorting_and_filtering(page: Pag
     page.goto(portal_url)
     choose(page, "Technology", "Proteomics")
     grid = page.get_by_role("grid", name="Orders and projects")
-    checkboxes = grid.get_by_role("checkbox", name=re.compile("^Select order "))
-    first = grid.get_by_role("checkbox", name="Select order 37181", exact=True)
-    second = grid.get_by_role("checkbox", name="Select order 37180", exact=True)
+    table_body = grid.locator(".tabulator-tableholder")
+    checkboxes = table_body.get_by_role("checkbox", name=re.compile("^Select order "))
+    first = table_body.get_by_role("checkbox", name="Select order 37181", exact=True)
+    second = table_body.get_by_role("checkbox", name="Select order 37180", exact=True)
 
     first.press("Space")
     expect(checkboxes.first).to_have_attribute("aria-label", "Select order 37181")
@@ -85,7 +86,14 @@ def test_selected_orders_stay_at_the_top_through_sorting_and_filtering(page: Pag
     second.check()
     search.clear()
 
-    grid.get_by_text("Container ID", exact=True).click()
+    order_header = grid.get_by_role("columnheader", name=re.compile("^Container ID"))
+    order_title = order_header.get_by_text("Container ID", exact=True)
+    order_title.click()
+    expect(order_header).to_have_attribute("aria-sort", "ascending")
+    expect(checkboxes.first).to_have_attribute("aria-label", "Select order 37181")
+    expect(checkboxes.nth(1)).to_have_attribute("aria-label", "Select order 37180")
+    order_title.click()
+    expect(order_header).to_have_attribute("aria-sort", "descending")
     expect(checkboxes.first).to_have_attribute("aria-label", "Select order 37181")
     expect(checkboxes.nth(1)).to_have_attribute("aria-label", "Select order 37180")
 
@@ -100,6 +108,18 @@ def test_selected_orders_stay_at_the_top_through_sorting_and_filtering(page: Pag
     column_filter.press("Backspace")
     expect(first).not_to_be_checked()
     expect(checkboxes.first).to_have_attribute("aria-label", "Select order 37180")
+
+    first.check()
+    expect(table_body.get_by_role("checkbox", checked=True)).to_have_count(2)
+    column_filter.press_sequentially("no matching order")
+    expect(checkboxes).to_have_count(2)
+    page.get_by_role("button", name="Clear selection", exact=True).click()
+    expect(checkboxes).to_have_count(0)
+    expect(page.get_by_text("Select an order and include at least one sample.", exact=True)).to_be_visible()
+    column_filter.press("ControlOrMeta+a")
+    column_filter.press("Backspace")
+    expect(first).not_to_be_checked()
+    expect(second).not_to_be_checked()
 
 
 @pytest.mark.parametrize(

@@ -139,7 +139,6 @@ button.plain { color: #9c3227; }
 .tabulator .tabulator-row .tabulator-cell.tabulator-editable:hover { background: var(--accent-light); }
 .tabulator .tabulator-row .tabulator-cell.tabulator-editing { border-color: var(--accent); }
 .tabulator .tabulator-row .tabulator-cell:focus-visible { outline-offset: -2px; }
-.order-grid .tabulator-frozen-rows-holder { max-height: 16vh; overflow-y: auto; padding-top: 0; }
 .tabulator-header-filter :is(input, select) { height: 27px; }
 .tabulator .tabulator-header .tabulator-header-filter :is(input, select),
 .tabulator .tabulator-row .tabulator-cell.tabulator-editing :is(input, select) {

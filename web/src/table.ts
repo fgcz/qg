@@ -2,13 +2,47 @@ import 'tabulator-tables/dist/css/tabulator.min.css'
 
 import { html } from 'lit'
 import type { PropertyValues, TemplateResult } from 'lit'
-import { TabulatorFull } from 'tabulator-tables'
+import { Module, TabulatorFull } from 'tabulator-tables'
 import type { CellComponent, ColumnDefinition, Options, Tabulator } from 'tabulator-tables'
 
 import type { Cell, Row } from './api.ts'
 import { display, PageElement } from './ui.ts'
 
 export const gridKey = '_qg_row_id'
+export const gridPinOrder = '_qg_pin_order'
+
+export interface GridOptions extends Options {
+  pinRows?: boolean
+}
+
+type GridRow = { getData: () => Row }
+
+class PinnedRows extends Module {
+  static override moduleName = 'qgPinnedRows'
+  declare registerDataHandler: (handler: (rows: GridRow[]) => GridRow[], priority: number) => void
+
+  constructor (table: Tabulator) {
+    super(table)
+    this.registerTableOption('pinRows', false)
+  }
+
+  override initialize (): void {
+    if (!(this.table.options as GridOptions).pinRows) return
+    // Run after Tabulator's filter (10) and sort (20) stages.
+    this.registerDataHandler(rows => {
+      const pinned: GridRow[] = []
+      const remaining: GridRow[] = []
+      for (const row of rows) {
+        const order = row.getData()[gridPinOrder]
+        if (typeof order === 'number') pinned[order] = row
+        else remaining.push(row)
+      }
+      return [...pinned.filter(Boolean), ...remaining]
+    }, 30)
+  }
+}
+
+TabulatorFull.registerModule(PinnedRows)
 
 const titles: Record<string, string> = {
   tech_area: 'Technology', sample_id: 'Sample ID', sample_name: 'Sample name', sample_type: 'Sample type',
@@ -116,7 +150,7 @@ export class GridTable extends PageElement {
   rows: readonly Row[] = []
   columns: ColumnDefinition[] = []
   label = 'Results'
-  options: Options = {}
+  options: GridOptions = {}
 
   private grid: Tabulator | undefined
   private built = false
@@ -199,14 +233,8 @@ export class GridTable extends PageElement {
     if (this.appliedRows !== this.rows) {
       this.appliedRows = this.rows
       const focused = document.activeElement
-      const checkboxLabel = this.options.frozenRows && focused instanceof HTMLInputElement &&
+      const checkboxLabel = this.options.pinRows && focused instanceof HTMLInputElement &&
         focused.type === 'checkbox' && grid.element.contains(focused) ? focused.getAttribute('aria-label') : null
-      if (this.options.frozenRows) {
-        // Tabulator keeps frozen row references when it replaces the data.
-        for (const row of grid.getRows()) {
-          if (row.isFrozen()) row.unfreeze()
-        }
-      }
       void grid.replaceData(this.rows.map(row => ({ ...row }))).then(() => {
         if (checkboxLabel && document.activeElement === document.body) {
           grid.element.querySelector<HTMLInputElement>(`input[type="checkbox"][aria-label="${CSS.escape(checkboxLabel)}"]`)

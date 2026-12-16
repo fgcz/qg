@@ -18,7 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Remove repeated queue tab titles and group sample controls above the grid.
 - Show a run summary and a foldable, syntax-highlighted JSON view in the Parameters tab.
 - Show sample counts and an injection breakdown in the Parameters summary.
-- Keep selected orders pinned above the B-Fabric order table while browsing and filtering.
+- Keep selected orders in the first rows of the B-Fabric order table and add a Clear selection button.
 - Use dropdown filters for categorical columns such as Technology and Sample type.
 
 ### Fixed
