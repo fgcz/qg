@@ -6,7 +6,7 @@ from collections import Counter
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.gui.queue_browser import choose, download, open_portal, parameters, queue_csv, tab, vanquish
+from tests.gui.queue_browser import choose, download, expect_included, open_portal, parameters, queue_csv, tab, vanquish
 
 pytestmark = pytest.mark.bfabric
 PROTEOMICS_SAMPLES = [f"Sample_{number:02d}" for number in range(1, 13)]
@@ -113,6 +113,30 @@ def test_multi_order_export_keeps_sample_groups_and_both_container_ids(page: Pag
     assert len(user) == 16
     assert all("_C37180_" in row["File Name"] for row in user[:12])
     assert all("_C37181_" in row["File Name"] and row["Sample Name"].startswith("B_") for row in user[12:])
+
+
+def test_mixed_order_conversion_exports_plate_and_loose_samples_at_vial_positions(page: Page, portal_url: str):
+    open_portal(page, portal_url, 37180, 37182)
+    vanquish(page, mode="Vial")
+    expect_included(page, 1)
+    convert = page.get_by_role("checkbox", name="Run plate samples as vials", exact=True)
+    convert.check()
+    expect_included(page, 13)
+    choose(page, "Starting tray", "R")
+    choose(page, "Starting well", "B2")
+
+    _, rows = queue_csv(page, 37182)
+    user = [row for row in rows if row["Sample Name"].startswith(("Sample_", "Vial_Sample_"))]
+    assert Counter(row["Sample Name"] for row in user) == Counter([*PROTEOMICS_SAMPLES, "Vial_Sample_01"])
+    assert sorted(row["Position"] for row in user) == [
+        *(f"R:B{column}" for column in range(2, 10)),
+        *(f"R:C{column}" for column in range(1, 6)),
+    ]
+
+    tab(page, "Edit samples")
+    convert.uncheck()
+    expect_included(page, 1)
+    expect(page.get_by_role("checkbox", name="Include Vial_Sample_01", exact=True)).to_be_checked()
 
 
 @pytest.mark.parametrize(
