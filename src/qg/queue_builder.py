@@ -87,12 +87,20 @@ class QueueBuilder:
             plate_id = row.pop("plate_id")
             grid_position = row.pop("grid_position")
             tray = row.pop("tray")
+            if isinstance(tray, str):
+                tray = tray.strip() or None
 
             if container_id not in self._batches:
                 self._batches[container_id] = ContainerBatch(container_id=container_id)
 
-            if plate_id not in self._plates:
+            plate = self._plates.get(plate_id)
+            if plate is None:
                 self._plates[plate_id] = Plate(plate_id=plate_id, tray=tray, nr_samples=0)
+            elif tray is not None:
+                if plate.tray is None:
+                    self._plates[plate_id] = plate.model_copy(update={"tray": tray})
+                elif str(plate.tray) != str(tray):
+                    raise ValueError(f"Plate {plate_id} has conflicting trays {plate.tray} and {tray}.")
 
             sample = VialSample(container_id=container_id, **row)
             cell = PlateCell(sample=sample, grid_position=grid_position, plate_id=plate_id)

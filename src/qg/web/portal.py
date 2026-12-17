@@ -174,7 +174,13 @@ def _order_routes(
     def samples(filters: SampleFilter, request: Request, current: Annotated[AppSession, Depends(session)]):
         selected = selections.get(_owner(current, request), filters.selection_id)
         rows, placement = selected.samples(filters)
-        return {"rows": rows.to_dicts(), "placement": placement._asdict()}
+        origins = []
+        if filters.plates_as_vials:
+            plate_rows = (
+                selected.selection.restricted_to_generations(filters.generations).plate_samples(plate_ids={}).table
+            )
+            origins = plate_rows.select("container_id", "sample_id", "plate_id", "grid_position").to_dicts()
+        return {"rows": rows.to_dicts(), "placement": placement._asdict(), "plate_origins": origins}
 
     return router
 

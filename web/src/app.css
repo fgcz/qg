@@ -117,6 +117,7 @@ button.plain { color: #9c3227; }
 .result-bar .button-row { min-width: 0; }
 .status { color: var(--muted); }
 .notice { padding: .6rem .8rem; background: #eaf3f8; border-radius: 6px; white-space: pre-wrap; }
+.field-error { color: #8b2f23; }
 .notice.error { background: #faeeeb; color: #8b2f23; }
 .notice.success { background: var(--accent-light); color: #164d41; }
 .grid-host.tabulator {

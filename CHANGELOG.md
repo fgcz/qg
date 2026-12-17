@@ -22,6 +22,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Use dropdown filters for categorical columns such as Technology and Sample type.
 
 ### Fixed
+- Validate GUI queue settings before export, preserve sample edits across plate-to-vial conversion, and require an explicit B-Fabric upload target for multiple orders.
+- Assign blank plate trays automatically and ask before importing incomplete plate data as vials.
 - Keep Visualizations and its chart settings in place when queue inputs change.
 - Browser launchers select another port when the default is occupied. Repeated editor preview launches reopen the matching server.
 - Read authenticated B-Fabric requests correctly and scope session cookies to the configured portal paths.

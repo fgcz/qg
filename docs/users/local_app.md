@@ -29,8 +29,7 @@ example, and the page shows which source is active. The same examples also live 
 [`docs/examples/`](../examples/README.md)
 for browsing.
 
-The mode is inferred from the columns — **plate** when both `plate_id` and
-`grid_position` are present, otherwise **vial**.
+A table with both `plate_id` and `grid_position` loads in **Plate** mode. A table with neither loads in **Vial** mode. If just one placement column is present, complete the file or choose **Use as vials** to ignore the partial placement. Blank tray values use **Starting tray** and the next available trays. Explicit tray assignments are reserved first.
 
 **Vial** — required `sample_name`, `sample_id`, `container_id`; optional
 `tube_id`, `grouping_var`.
@@ -61,6 +60,8 @@ Selection** tab lets you uncheck samples or reorder them.
   timeline, each annotated with an η² **balance score** (0 = group evenly
   interleaved, 1 = fully separated). Uploads with a `grouping_var` make this
   meaningful; ungrouped tables show `N/A`.
+
+New queues start with **Sample volume (µL)** set to 1. Clear it to use the configured volume shown beneath the field. Enter a positive volume and, if overriding **QC frequency**, a positive whole number. Keep at least one polarity selected. Correct invalid settings before downloading.
 
 ## 3. Download
 

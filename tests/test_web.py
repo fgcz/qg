@@ -1,5 +1,6 @@
 """HTTP contracts shared by the packaged GUI and the qg CLI."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -145,3 +146,114 @@ def test_options_offer_calibration_levels_only_for_calibration_layout(local):
     options = local.post("/api/queue/options", json=empty).json()
     assert options["levels"] == []
     assert options["qc_positions"] == []
+
+
+@pytest.mark.parametrize(
+    "override, field",
+    [
+        ({"inj_vol": "-1"}, "volume"),
+        ({"inj_vol": "0"}, "volume"),
+        ({"inj_vol": "inf"}, "volume"),
+        ({"qc_frequency": "0"}, "QC frequency"),
+        ({"qc_frequency": "-1"}, "QC frequency"),
+        ({"qc_frequency": "1.5"}, "QC frequency"),
+        ({"polarity": []}, "polarity"),
+    ],
+)
+def test_invalid_queue_overrides_are_rejected(local, override, field):
+    boot = local.get("/api/bootstrap").json()
+    combo = next(
+        row for row in boot["combinations"] if row["queue_type"] == "Vial" and row["qc_layout_name"] != "no_layout"
+    )
+    rows = local.get("/api/samples/examples/vial_5x5").json()["rows"]
+    response = local.post("/api/queue/runs", json=queue_draft(combo, rows, **override))
+    assert response.status_code == 422
+    assert field in response.json()["detail"]
+
+
+def test_plate_import_requires_explicit_vial_fallback(local):
+    file = ("partial.csv", b"sample_id,sample_name,container_id,plate_id\n1,test,10,1\n")
+    response = local.post("/api/samples/upload", files={"file": file})
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "incomplete_plate"
+    assert "grid_position" in response.json()["detail"]["message"]
+    response = local.post("/api/samples/upload?as_vials=true", files={"file": file})
+    assert response.status_code == 200
+    assert response.json()["mode"] == "Vial"
+    assert "plate_id" not in response.json()["rows"][0]
+
+
+def test_plate_queue_reserves_explicit_trays_before_automatic_assignment(local):
+    boot = local.get("/api/bootstrap").json()
+    combo = choose_combo(
+        boot,
+        tech_area="Proteomics",
+        sampler="Vanquish",
+        instrument="ASTRAL_1",
+        queue_type="Plate",
+        qc_layout_name="standard",
+        pattern_name="standard",
+    )
+    table = (
+        b"sample_id,sample_name,container_id,plate_id,grid_position,tray\n"
+        b'1,Auto,10,1,A1,""\n2,Fixed,10,2,A1,R\n3,Same plate,10,2,A2,"  "\n'
+    )
+    response = local.post("/api/samples/upload", files={"file": ("test.csv", table)})
+    assert response.status_code == 200, response.text
+    rows = response.json()["rows"]
+    assert [row["tray"] for row in rows] == [None, "R", None]
+    response = local.post("/api/queue/runs", json=queue_draft(combo, rows, start_tray="R"))
+    assert response.status_code == 200, response.text
+    positions = {row["Sample Name"]: row["Position"] for row in response.json()["formatted"]}
+    assert positions["Auto"] != "R:A1"
+    assert positions["Auto"].endswith(":A1")
+    assert positions["Fixed"] == "R:A1"
+    assert positions["Same plate"] == "R:A2"
+
+
+@pytest.mark.parametrize(
+    "second_plate,second_tray,error",
+    [
+        (1, "R", "conflicting trays"),
+        (2, "Y", "already assigned"),
+        (2, "not-a-tray", "unavailable"),
+    ],
+)
+def test_plate_queue_rejects_conflicting_or_unavailable_explicit_trays(local, second_plate, second_tray, error):
+    combo = choose_combo(
+        local.get("/api/bootstrap").json(),
+        tech_area="Proteomics",
+        sampler="Vanquish",
+        instrument="ASTRAL_1",
+        queue_type="Plate",
+        qc_layout_name="standard",
+        pattern_name="standard",
+    )
+    first = {
+        "sample_id": 1,
+        "sample_name": "First",
+        "container_id": 10,
+        "plate_id": 1,
+        "grid_position": "A1",
+        "tray": "Y",
+    }
+    second = {
+        **first,
+        "sample_id": 2,
+        "sample_name": "Second",
+        "plate_id": second_plate,
+        "tray": second_tray,
+        "grid_position": "A2",
+    }
+    response = local.post("/api/queue/runs", json=queue_draft(combo, [first, second]))
+    assert response.status_code == 422
+    assert error in response.json()["detail"]
+
+
+def test_replay_rejects_an_invalid_override_before_generation(local):
+    run = local.post("/api/queue/replay/repro_proteomics_12", json={}).json()
+    saved = local.get(download_path(run, "parameters")).json()
+    saved["parameters"]["qc_frequency_override"] = 0
+    response = local.post("/api/queue/replay", files={"file": ("saved.json", json.dumps(saved))})
+    assert response.status_code == 422
+    assert "QC frequency" in response.json()["detail"]

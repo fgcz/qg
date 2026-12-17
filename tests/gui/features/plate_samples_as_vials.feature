@@ -25,3 +25,9 @@ Feature: Plate-registered samples can be run as vials
     When I set "Tech Area" to "Proteomics"
     And I select order 37182
     Then running plate samples as vials is not offered
+
+  Scenario: Edits follow a converted sample when another order is added
+    Given a plate queue with one excluded sample and one renamed and reordered sample
+    When I run the plate samples as vials and add another order
+    Then the exclusion, name and order are preserved in the exported queue
+    And switching back to plates restores the original wells

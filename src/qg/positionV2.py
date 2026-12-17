@@ -63,23 +63,25 @@ def _trays_with_start_first(
 
 
 def _assign_trays_if_missing(queue: PlateQueue, available_trays: Sequence[str | int]) -> PlateQueue:
-    """Assign trays to plates that don't have one."""
-    plates_needing_tray = [p for p in queue.plates.values() if p.tray is None]
-    if not plates_needing_tray:
-        return queue
-
-    if len(plates_needing_tray) > len(available_trays):
-        raise ValueError(f"Not enough trays ({len(available_trays)}) for {len(plates_needing_tray)} plates")
-
+    """Reserve explicitly assigned trays before placing the other plates."""
+    free_trays = {str(tray): tray for tray in available_trays}
+    plates_needing_tray = []
     new_plates = dict(queue.plates)
-    for plate, tray in zip(plates_needing_tray, available_trays, strict=False):
-        new_plates[plate.plate_id] = Plate(
-            plate_id=plate.plate_id,
-            tray=tray,
-            nr_samples=plate.nr_samples,
-        )
+    for plate in queue.plates.values():
+        label = str(plate.tray).strip() if plate.tray is not None else ""
+        if not label:
+            plates_needing_tray.append(plate)
+        elif label not in free_trays:
+            raise ValueError(f"Tray {label} for plate {plate.plate_id} is unavailable or already assigned.")
+        else:
+            new_plates[plate.plate_id] = plate.model_copy(update={"tray": free_trays.pop(label)})
 
-    return PlateQueue(batches=queue.batches, plates=new_plates, cells=queue.cells)
+    if len(plates_needing_tray) > len(free_trays):
+        raise ValueError(f"Not enough trays ({len(free_trays)}) for {len(plates_needing_tray)} plates without a tray")
+
+    for plate, tray in zip(plates_needing_tray, free_trays.values(), strict=False):
+        new_plates[plate.plate_id] = plate.model_copy(update={"tray": tray})
+    return queue.model_copy(update={"plates": new_plates})
 
 
 def _build_plate_queue(

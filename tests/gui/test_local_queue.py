@@ -165,3 +165,54 @@ def test_uploaded_replay_uses_its_embedded_output_format(page: Page, local_url: 
     assert "Config Source" in path.read_text()
     assert marker in path.read_text()
     expect(page.get_by_role("alert")).to_have_count(0)
+
+
+def test_invalid_settings_disable_export_without_switching_tabs(page: Page, local_url: str):
+    page.goto(local_url)
+    choose(page, "Bundled sample tables", "plate_5x5")
+    choose(page, "Technology", "Proteomics")
+    vanquish(page)
+    choose(page, "Starting tray", "R")
+    volume = page.get_by_label("Sample volume (µL)", exact=True)
+    expect(volume).to_have_value("1")
+    output = page.get_by_role("link", name="Download queue file", exact=True)
+    expect(output).to_be_visible()
+    tab(page, "Visualizations")
+    volume.fill("-1")
+    expect(volume).to_have_attribute("aria-invalid", "true")
+    expect(page.get_by_role("button", name="Visualizations", exact=True)).to_have_attribute("aria-current", "page")
+    tab(page, "Queue preview")
+    expect(output).to_have_count(0)
+    volume.fill("0.5")
+    expect(volume).to_have_attribute("aria-invalid", "false")
+    _, path = download(page, "Download queue file")
+    rows = read_queue_csv(path)
+    samples = [row for row in rows if row["Sample Name"].startswith("P")]
+    assert len(samples) == 25
+    assert all(float(row["Inj Vol"]) == 0.5 and row["Position"].startswith("R:") for row in samples)
+    volume.fill("")
+    expect(page.get_by_text("Using configured volume · 2 µL", exact=True)).to_be_visible()
+    page.get_by_role("checkbox", name="Positive", exact=True).uncheck()
+    expect(page.get_by_text("Select at least one polarity.", exact=True)).to_be_visible()
+    expect(output).to_have_count(0)
+    page.get_by_role("checkbox", name="Positive", exact=True).check()
+    _, path = download(page, "Download queue file")
+    default_samples = [row for row in read_queue_csv(path) if row["Sample Name"].startswith("P")]
+    assert len(default_samples) == 25
+    assert {float(row["Inj Vol"]) for row in default_samples} == {2.0}
+
+
+def test_incomplete_plate_upload_prompts_before_assigning_vials(page: Page, local_url: str):
+    page.goto(local_url)
+    page.get_by_label("Upload CSV or XLSX", exact=True).set_input_files(
+        {
+            "name": "incomplete.csv",
+            "mimeType": "text/csv",
+            "buffer": b"sample_id,sample_name,container_id,grid_position\n1,test,10,A1\n",
+        }
+    )
+    expect(page.get_by_role("alert").filter(has_text="missing plate_id")).to_be_visible()
+    expect(page.get_by_role("link", name="Download queue file", exact=True)).to_have_count(0)
+    page.get_by_role("button", name="Use as vials", exact=True).click()
+    expect(page.get_by_text("incomplete.csv · 1 samples", exact=True)).to_be_visible()
+    expect(page.get_by_label("Queue type", exact=True)).to_have_value("Vial")

@@ -26,13 +26,18 @@ export function select (
 }
 
 export function textField (
-  label: string, value: string, update: (value: string) => void,
-  settings: { type?: string, placeholder?: string, disabled?: boolean } = {}
+  label: string, value: string, update: (value: string, badInput: boolean) => void,
+  settings: { type?: string, placeholder?: string, disabled?: boolean, step?: string, error?: string } = {}
 ): TemplateResult {
   return html`<label class="control">${label}
     <input aria-label=${label} type=${settings.type ?? 'text'} .value=${value} placeholder=${settings.placeholder ?? ''}
+      step=${settings.step ?? nothing} aria-invalid=${settings.error ? 'true' : 'false'}
       ?disabled=${settings.disabled ?? false}
-      @input=${(event: Event) => update((event.currentTarget as HTMLInputElement).value)}>
+      @input=${(event: Event) => {
+        const input = event.currentTarget as HTMLInputElement
+        update(input.value, input.validity.badInput)
+      }}>
+    ${settings.error ? html`<small class="field-error" role="alert">${settings.error}</small>` : nothing}
   </label>`
 }
 

@@ -6,14 +6,10 @@ import type { Row } from './api.ts'
 import { checkboxColumn, gridColumn, gridKey } from './table.ts'
 import { display, PageElement, select } from './ui.ts'
 
-export interface Sample {
-  key: number
-  included: boolean
-  position: number
-  values: Row
-}
+import type { Sample, SampleChange } from './sample-draft.ts'
 
-const protectedFields = new Set(['sample_id', 'container_id', 'plate_id', 'grid_position'])
+const inclusionKey = '_qg_included'
+const portalFields = new Set(['sample_name', 'grouping_var', 'sample_type'])
 
 export class SampleTable extends PageElement {
   static override properties = {
@@ -26,16 +22,20 @@ export class SampleTable extends PageElement {
   portal = false
   private editing = false
   private records: Row[] = []
+  private byKey = new Map<string, Sample>()
   private columns: ColumnDefinition[] = []
 
   protected override willUpdate (changed: PropertyValues<this>): void {
     if (!changed.size) return
     const fields = ['sample_name', ...Object.keys(this.rows[0]?.values ?? {}).filter(key => key !== 'sample_name')]
+    this.byKey = new Map(this.rows.map(row => [row.key, row]))
     const included = checkboxColumn(
-      'Include', row => this.rows[Number(row[gridKey])].included,
+      'Include', row => row[inclusionKey] === true,
       row => `Include ${display(row.sample_name)}`, (row, checked) => {
-        this.rows[Number(row[gridKey])].included = checked
-        this.changed()
+        const sample = this.byKey.get(String(row[gridKey]))
+        if (!sample) return
+        sample.included = checked
+        this.changed([sample], 'included')
       }
     )
     this.columns = [
@@ -47,12 +47,12 @@ export class SampleTable extends PageElement {
 
   private setRecords (): void {
     const rows = this.editing ? this.rows.filter(sample => sample.included) : this.rows
-    this.records = rows.map(sample => ({ ...sample.values, order: sample.position, [gridKey]: sample.key }))
+    this.records = rows.map(sample => ({ ...sample.values, order: sample.position, [gridKey]: sample.key, [inclusionKey]: sample.included }))
   }
 
   private column (field: string): ColumnDefinition {
     const column = gridColumn(field)
-    if (this.editing && !(this.portal && protectedFields.has(field))) column.editor = 'input'
+    if (this.editing && (!this.portal || portalFields.has(field))) column.editor = 'input'
     if (field === 'sample_name' && this.suffix !== 'none') {
       column.formatter = cell => this.suffixedName(cell)
       column.tooltip = (_event, cell) => this.suffixedName(cell)
@@ -66,18 +66,21 @@ export class SampleTable extends PageElement {
     return label
   }
 
-  private changed (): void {
-    this.dispatchEvent(new CustomEvent('samples-change', { bubbles: true }))
+  private changed (rows: Sample[], field: string): void {
+    const detail: SampleChange = {rows, field}
+    this.dispatchEvent(new CustomEvent('samples-change', { bubbles: true, detail }))
+    this.setRecords()
     this.requestUpdate()
   }
 
   private edit (cell: CellComponent): void {
-    const sample = this.rows[Number(cell.getRow().getIndex())]
+    const sample = this.byKey.get(String(cell.getRow().getIndex()))
+    if (!sample) return
     const column = cell.getField()
     const value = display(cell.getValue())
     if (column === 'order') sample.position = Number(value)
     else sample.values[column] = value === '' && column !== 'sample_name' ? null : value
-    this.changed()
+    this.changed([sample], column)
   }
 
   protected override render (): TemplateResult {
@@ -90,8 +93,7 @@ export class SampleTable extends PageElement {
           @change=${(event: Event) => {
             const included = (event.currentTarget as HTMLInputElement).checked
             for (const row of this.rows) row.included = included
-            this.setRecords()
-            this.changed()
+            this.changed(this.rows, 'included')
           }}>Include all samples
       </label>` : ''}
       <span class="muted">${this.rows.filter(row => row.included).length} of ${this.rows.length} included</span>

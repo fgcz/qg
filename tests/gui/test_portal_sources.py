@@ -65,7 +65,7 @@ def test_empty_order_reports_no_samples_to_employee(page: Page, portal_url: str)
 def test_employee_is_prompted_to_select_an_order(page: Page, portal_url: str):
     page.goto(portal_url)
     expect(page.get_by_text("Select an order and include at least one sample.", exact=True)).to_be_visible()
-    expect(page.get_by_role("button", name="Upload to B-Fabric")).to_have_count(0)
+    expect(page.get_by_role("button", name=re.compile(r"^Upload to order |^Choose an upload target$"))).to_have_count(0)
 
 
 def test_selected_orders_stay_at_the_top_through_sorting_and_filtering(page: Page, portal_url: str):

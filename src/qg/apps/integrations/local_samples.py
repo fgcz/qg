@@ -81,12 +81,17 @@ def _normalize_columns(df: pl.DataFrame) -> pl.DataFrame:
     return df.rename(rename)
 
 
-def parse_sample_table(data: bytes, filename: str) -> ParsedSamples:
+class IncompletePlateTable(ValueError):
+    """A table declares placement with only one of the two required columns."""
+
+
+def parse_sample_table(data: bytes, filename: str, *, as_vials: bool = False) -> ParsedSamples:
     """Parse uploaded ``data`` (named ``filename``) into a normalized sample table.
 
     Args:
         data: Raw uploaded file bytes.
         filename: Original file name; its extension selects the reader (.csv/.xlsx).
+        as_vials: Explicitly ignore placement columns.
 
     Returns:
         A :class:`ParsedSamples` with the normalized ``DataFrame`` (only the
@@ -100,7 +105,11 @@ def parse_sample_table(data: bytes, filename: str) -> ParsedSamples:
     df = _normalize_columns(_read_frame(data, filename))
     present = set(df.columns)
 
-    mode: Literal["vial", "plate"] = "plate" if {"plate_id", "grid_position"} <= present else "vial"
+    placement = {"plate_id", "grid_position"}
+    if not as_vials and len(placement & present) == 1:
+        missing_column = next(iter(placement - present))
+        raise IncompletePlateTable(f"This looks like a plate table but is missing {missing_column}.")
+    mode: Literal["vial", "plate"] = "plate" if not as_vials and placement <= present else "vial"
     required = _PLATE_REQUIRED if mode == "plate" else _VIAL_REQUIRED
     if missing := required - present:
         raise ValueError(f"{mode.capitalize()} table is missing required column(s): {sorted(missing)}")
@@ -112,8 +121,9 @@ def parse_sample_table(data: bytes, filename: str) -> ParsedSamples:
 
     # The builder's plate path requires a `tray` column; default it to null so the
     # start-tray parameter can supply it.
-    if mode == "plate" and "tray" not in df.columns:
-        df = df.with_columns(pl.lit(None).alias("tray"))
+    if mode == "plate":
+        tray = pl.col("tray").cast(pl.String).str.strip_chars().replace("", None) if "tray" in present else pl.lit(None)
+        df = df.with_columns(tray.alias("tray"))
 
     df = _cast_int_columns(df)
 

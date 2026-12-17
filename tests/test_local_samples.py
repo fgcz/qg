@@ -153,3 +153,19 @@ class TestExamples:
         user_rows = result.raw_df.filter(pl.col("slot_kind") == "user")
         tray_counts = user_rows.group_by("grouping_var").agg(pl.col("tray").n_unique().alias("n_trays"))
         assert tray_counts["n_trays"].to_list() == [2] * 8
+
+
+def test_plate_workbook_normalizes_blank_trays():
+    data = pl.DataFrame(
+        {
+            "sample_name": ["one", "two", "three"],
+            "sample_id": [1, 2, 3],
+            "container_id": [100, 100, 100],
+            "plate_id": [900, 900, 900],
+            "grid_position": ["A1", "A2", "A3"],
+            "tray": [None, "  ", " R "],
+        }
+    )
+    parsed = parse_sample_table(_xlsx(data), "plate.xlsx")
+    assert parsed.mode == "plate"
+    assert parsed.df["tray"].to_list() == [None, None, "R"]

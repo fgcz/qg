@@ -6,7 +6,17 @@ from collections import Counter
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.gui.queue_browser import choose, download, expect_included, open_portal, parameters, queue_csv, tab, vanquish
+from tests.gui.queue_browser import (
+    choose,
+    download,
+    expect_included,
+    open_portal,
+    parameters,
+    queue_csv,
+    select_order,
+    tab,
+    vanquish,
+)
 
 pytestmark = pytest.mark.bfabric
 PROTEOMICS_SAMPLES = [f"Sample_{number:02d}" for number in range(1, 13)]
@@ -15,7 +25,7 @@ PROTEOMICS_SAMPLES = [f"Sample_{number:02d}" for number in range(1, 13)]
 def test_user_can_override_injection_volume_without_changing_qc(page: Page, portal_url: str):
     open_portal(page, portal_url, 37180)
     vanquish(page)
-    page.get_by_label("Injection volume (µL)", exact=True).fill("5")
+    page.get_by_label("Sample volume (µL)", exact=True).fill("5")
     _, rows = queue_csv(page, 37180)
     user = [row for row in rows if row["Sample Name"] in PROTEOMICS_SAMPLES]
     qc = [row for row in rows if row["Sample Name"] == "autoQC01"]
@@ -161,7 +171,7 @@ def test_timstof_hystar_download_is_a_complete_xml_sequence(page: Page, portal_u
     choose(page, "Queue type", "Plate")
     choose(page, "Sampler", "Evosep")
     choose(page, "Instrument", "TIMSTOF_1")
-    page.get_by_role("button", name="Upload to B-Fabric", exact=True).click()
+    page.get_by_role("button", name="Upload to order 37180", exact=True).click()
     name, path = download(page, "Download queue file")
     assert name.endswith(".xml")
     root = ET.parse(path).getroot()
@@ -175,8 +185,102 @@ def test_mock_workunit_reports_both_uploaded_resources(page: Page, portal_url: s
     open_portal(page, portal_url, 37180)
     vanquish(page)
     expect(page.get_by_role("button", name="Download queue file")).to_be_disabled()
-    page.get_by_role("button", name="Upload to B-Fabric", exact=True).click()
+    page.get_by_role("button", name="Upload to order 37180", exact=True).click()
     expect(page.get_by_role("status").filter(has_text="Would create workunit")).to_contain_text(
         "Would create workunit in container 37180 with 2 resources."
     )
     expect(page.get_by_role("link", name="Download queue file")).to_be_visible()
+
+
+def test_multiple_orders_require_a_target_and_keep_it_through_rebuild(page: Page, portal_url: str):
+    open_portal(page, portal_url, 37180)
+    vanquish(page)
+    target = page.get_by_label("Upload target", exact=True)
+    expect(target).to_have_value("37180")
+    select_order(page, 37181)
+    expect(target.get_by_role("option", name="37181", exact=True)).to_have_count(1)
+    expect(target).to_have_value("")
+    expect(page.get_by_role("button", name="Choose an upload target")).to_be_disabled()
+
+    choose(page, "Upload target", "37180")
+    page.get_by_role("button", name="Upload to order 37180", exact=True).click()
+    expect(page.get_by_role("link", name="Download queue file")).to_be_visible()
+    page.get_by_label("Queue name", exact=True).fill("rebuilt")
+    expect(target).to_have_value("37180")
+    expect(page.get_by_role("button", name="Upload to order 37180", exact=True)).to_be_enabled()
+    expect(page.get_by_role("button", name="Download queue file")).to_be_disabled()
+    expect(page.get_by_text("Previous run", exact=False)).to_be_visible()
+
+    page.get_by_role("checkbox", name="Select order 37180", exact=True).click()
+    expect(target.get_by_role("option", name="37180", exact=True)).to_have_count(0)
+    expect(target).to_have_value("")
+    expect(page.get_by_role("button", name="Choose an upload target")).to_be_disabled()
+
+
+def test_conversion_and_adding_order_preserve_sample_edits(page: Page, portal_url: str):
+    errors = []
+    page.on("pageerror", lambda error: errors.append(error))
+    open_portal(page, portal_url, 37180)
+    vanquish(page)
+    expect_included(page, 12)
+    excluded, renamed = PROTEOMICS_SAMPLES[:2]
+    page.get_by_role("checkbox", name=f"Include {excluded}", exact=True).uncheck()
+    page.get_by_role("button", name="Sample editor", exact=True).click()
+    grid = page.get_by_role("grid", name="Editable samples")
+    row = grid.get_by_role("row").filter(has_text=renamed)
+    row.locator('[tabulator-field="sample_name"]').click()
+    editor = page.get_by_role("textbox", name="Edit Sample name", exact=True)
+    editor.fill("Renamed_Sample")
+    editor.press("Enter")
+    row = grid.get_by_role("row").filter(has_text="Renamed_Sample")
+    row.locator('[tabulator-field="order"]').click()
+    order = page.get_by_role("spinbutton", name="Edit Order", exact=True)
+    order.fill("100")
+    order.press("Enter")
+
+    convert = page.get_by_role("checkbox", name="Run plate samples as vials", exact=True)
+    convert.check()
+    expect(page.get_by_text("11 of 12 included", exact=True)).to_be_visible()
+    select_order(page, 37181)
+    expect(convert).to_be_checked()
+    expect(page.get_by_text("15 of 16 included", exact=True)).to_be_visible()
+    _, rows = queue_csv(page, 37180)
+    names = [row["Sample Name"] for row in rows]
+    assert excluded not in names and renamed not in names
+    assert "Renamed_Sample" in names
+    saved = parameters(page)
+    group = [row["sample_name"] for row in saved["queue"]["samples"] if row["container_id"] == 37180]
+    assert group[-1] == "Renamed_Sample" and excluded not in group
+
+    tab(page, "Edit samples")
+    convert.uncheck()
+    expect(page.get_by_text("15 of 16 included", exact=True)).to_be_visible()
+    expect(page.get_by_role("checkbox", name=f"Include {excluded}", exact=True)).not_to_be_checked()
+    expect(page.get_by_role("checkbox", name="Include Renamed_Sample", exact=True)).to_be_checked()
+    assert errors == []
+
+
+def test_conversion_requires_a_well_choice_for_a_duplicate_placement(page: Page, portal_url: str):
+    def add_second_well(route):
+        response = route.fetch()
+        data = response.json()
+        if data.get("plate_origins"):
+            data["plate_origins"].append({**data["plate_origins"][0], "grid_position": "H12"})
+        route.fulfill(response=response, json=data)
+
+    page.route("**/api/orders/samples", add_second_well)
+    open_portal(page, portal_url, 37180)
+    vanquish(page)
+    expect_included(page, 12)
+    page.get_by_role("checkbox", name="Run plate samples as vials", exact=True).check()
+    conflict = page.get_by_role("group", name="Samples registered in multiple wells")
+    well = conflict.get_by_role("combobox")
+    expect(well).to_have_value("")
+    tab(page, "Queue preview")
+    expect(page.get_by_role("button", name="Upload to order 37180", exact=True)).to_have_count(0)
+    tab(page, "Edit samples")
+    labels = well.get_by_role("option").all_text_contents()
+    well.select_option(next(label for label in labels if "H12" in label))
+    expect_included(page, 12)
+    saved = parameters(page)
+    assert len(saved["queue"]["samples"]) == 12

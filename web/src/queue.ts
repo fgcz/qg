@@ -2,13 +2,14 @@ import { html, nothing } from 'lit'
 import type { TemplateResult } from 'lit'
 import { guard } from 'lit/directives/guard.js'
 
-import { download, get, getText, message, post, upload, url } from './api.ts'
+import { download, get, getText, message, post, RequestError, upload, url } from './api.ts'
 import type {
   Combination, Example, LocalBootstrap, Mode, OrderSelection, Polarity, PortalBootstrap, QueueOptions, Row, Run
 } from './api.ts'
 import { cascade, choiceLabels, combinationKeys, matches, pathSegment } from './choices.ts'
 import type { Choice, Selection } from './choices.ts'
-import type { Sample } from './samples.ts'
+import { PortalSampleDraft } from './sample-draft.ts'
+import type { Sample, SampleChange } from './sample-draft.ts'
 import './samples.ts'
 import './chart.ts'
 import { checkboxColumn, gridColumn, gridKey, gridPinOrder } from './table.ts'
@@ -19,6 +20,7 @@ type Bootstrap = LocalBootstrap | PortalBootstrap
 type Placement = { on_plate: number, in_storage: number, loose: number, derived: number }
 type SourceFile = { rows: Row[], mode: Mode, filename: string }
 type UploadReceipt = { message: string, url: string | null }
+type CompletedUpload = UploadReceipt & { runId: string, target: string, filename: string }
 
 const tabs = ['Queue preview', 'Edit samples', 'Visualizations', 'Parameters', 'Valid combinations']
 const defaultSuffixes = ['none']
@@ -76,12 +78,15 @@ export class QueuePage extends PageElement {
   private queueName = ''
   private injVol = '1'
   private qcFrequency = ''
+  private badVolumeInput = false
+  private badFrequencyInput = false
   private randomization = 'no'
   private suffix = 'none'
 
   private sampleExample = ''
   private sampleFile: File | undefined
   private sourceName = ''
+  private incompletePlate = false
   private paramsExample = ''
   private paramsFile: File | undefined
 
@@ -92,10 +97,14 @@ export class QueuePage extends PageElement {
   private orderSelection: OrderSelection | null = null
   private platesAsVials = false
   private generations: number[] = []
+  private excludedGenerations = new Set<number>()
+  private firstOrder: number | undefined
+  private portalDraft = new PortalSampleDraft()
   private plates: number[] = []
   private placement: Placement | null = null
   private uploadTarget = ''
-  private uploaded: Record<string, UploadReceipt> = {}
+  private requireUploadChoice = false
+  private uploaded: CompletedUpload[] = []
   private uploading = false
   private uploadError = ''
 
@@ -133,18 +142,40 @@ export class QueuePage extends PageElement {
     this.runError = ''
     this.downloadError = ''
     this.parameters = ''
-    this.uploadError = ''
-    this.uploadTarget = ''
-    this.uploaded = {}
-    this.uploading = false
     this.building = false
     this.qcPositions = []
     this.requestUpdate()
   }
 
+  private get volumeError (): string {
+    const volume = Number(this.injVol)
+    return this.badVolumeInput || (this.injVol && (!Number.isFinite(volume) || volume <= 0))
+      ? 'Sample volume must be a positive finite number.' : ''
+  }
+
+  private get frequencyError (): string {
+    return this.selection.qc_layout_name !== 'no_layout' && (
+      this.badFrequencyInput || (this.qcFrequency && (!/^\+?\d+$/.test(this.qcFrequency) ||
+        !Number.isSafeInteger(Number(this.qcFrequency)) || Number(this.qcFrequency) <= 0))
+    ) ? 'QC frequency must be a positive whole number.' : ''
+  }
+
+  private targetFor (run: Run): string {
+    if (run.container_ids.includes(Number(this.uploadTarget))) return this.uploadTarget
+    return run.container_ids.length === 1 && !this.requireUploadChoice ? String(run.container_ids[0]) : ''
+  }
+
   private schedule (): void {
     if (this.replaying) return
     this.invalidate()
+    if (this.platesAsVials && this.portalDraft.conflicts.some(conflict => !conflict.choice)) {
+      this.runError = 'Resolve the samples registered in multiple wells in Edit samples.'
+      return
+    }
+    if (this.volumeError || this.frequencyError || !this.polarity.length) {
+      if (this.samples.length) this.runError = 'Correct the highlighted queue settings to generate the queue.'
+      return
+    }
     if (this.choices.active && this.options && this.samples.some(row => row.included)) {
       this.building = true
       const revision = this.runRevision
@@ -187,7 +218,6 @@ export class QueuePage extends PageElement {
 
   private setRun (run: Run, revision: number): void {
     this.run = run
-    this.uploadTarget = String(Math.max(...run.container_ids))
     this.requestUpdate()
     if (this.tab === 'Parameters') void this.loadParameters(run)
     void get<Row[]>(`api/queue/runs/${run.id}/qc-positions`).then(rows => {
@@ -233,7 +263,7 @@ export class QueuePage extends PageElement {
       }
     }
     const tech = this.selection.tech_area ?? ''
-    if (!this.polarity.length || forceTechnologyDefaults || previous !== tech) {
+    if (forceTechnologyDefaults || previous !== tech) {
       const defaults = this.data.technology[tech]
       this.polarity = [...(defaults?.polarities ?? [])]
       this.suffix = 'none'
@@ -283,13 +313,14 @@ export class QueuePage extends PageElement {
   }
 
   private acceptRows (rows: Row[]): void {
-    this.samples = rows.map((values, key) => ({ key, included: true, position: key + 1, values }))
+    this.samples = rows.map((values, index) => ({ key: String(index), included: true, position: index + 1, values }))
     this.schedule()
   }
 
-  private async loadLocalSamples (): Promise<void> {
+  private async loadLocalSamples (asVials = false): Promise<void> {
     const revision = ++this.sourceRevision
     this.sourceError = ''
+    this.incompletePlate = false
     this.sourceName = ''
     this.samples = []
     this.modes = []
@@ -298,7 +329,7 @@ export class QueuePage extends PageElement {
     if (!this.sourceLoading) return
     try {
       const data = this.sampleFile
-        ? await upload<SourceFile>('api/samples/upload', this.sampleFile)
+        ? await upload<SourceFile>(asVials ? 'api/samples/upload?as_vials=true' : 'api/samples/upload', this.sampleFile)
         : await get<SourceFile>(`api/samples/examples/${this.sampleExample}`)
       if (revision !== this.sourceRevision) return
       this.sourceName = data.filename
@@ -306,7 +337,10 @@ export class QueuePage extends PageElement {
       this.acceptRows(data.rows)
       this.reconcile()
     } catch (error) {
-      if (revision === this.sourceRevision) this.sourceError = message(error)
+      if (revision === this.sourceRevision) {
+        this.sourceError = message(error)
+        this.incompletePlate = error instanceof RequestError && error.status === 422 && error.code === 'incomplete_plate'
+      }
     } finally {
       if (revision === this.sourceRevision) {
         this.sourceLoading = false
@@ -361,7 +395,18 @@ export class QueuePage extends PageElement {
     this.placement = null
     this.samples = []
     this.orderSelection = null
-    this.platesAsVials = false
+    if (!this.selectedOrders.includes(Number(this.uploadTarget)) && this.uploadTarget) {
+      this.uploadTarget = ''
+      this.requireUploadChoice = true
+    }
+    if (this.firstOrder !== this.selectedOrders[0]) this.plates = []
+    this.firstOrder = this.selectedOrders[0]
+    if (!this.selectedOrders.length) {
+      this.platesAsVials = false
+      this.requireUploadChoice = false
+      this.portalDraft = new PortalSampleDraft()
+      this.excludedGenerations.clear()
+    }
     this.modes = []
     this.sourceLoading = Boolean(this.selectedOrders.length)
     this.reconcile()
@@ -372,9 +417,10 @@ export class QueuePage extends PageElement {
       })
       if (revision !== this.sourceRevision) return
       this.orderSelection = selection
-      this.modes = selection.modes
-      this.generations = selection.generations.map(group => group.id)
-      this.plates = []
+      this.platesAsVials = this.platesAsVials && selection.modes.includes('Plate')
+      this.modes = this.platesAsVials ? ['Vial'] : selection.modes
+      this.generations = selection.generations.map(group => group.id).filter(id => !this.excludedGenerations.has(id))
+      this.plates = this.plates.filter(id => selection.plates.includes(id))
       this.reconcile()
       if (this.selection.queue_type) await this.loadOrderSamples()
       else this.sourceLoading = false
@@ -407,13 +453,15 @@ export class QueuePage extends PageElement {
     this.samples = []
     this.schedule()
     try {
-      const data = await post<{ rows: Row[], placement: Placement }>('api/orders/samples', {
+      const data = await post<{ rows: Row[], placement: Placement, plate_origins: Row[] }>('api/orders/samples', {
         selection_id: this.orderSelection?.id, queue_type: this.selection.queue_type,
         generations: this.generations, plate_ids: this.plates, plates_as_vials: this.platesAsVials
       })
       if (revision === this.samplesRevision) {
         this.placement = data.placement
-        this.acceptRows(data.rows)
+        this.portalDraft.load(data.rows, data.plate_origins)
+        this.samples = this.portalDraft.rows
+        this.schedule()
       }
     } catch (error) {
       if (revision === this.samplesRevision) this.sourceError = message(error)
@@ -426,18 +474,18 @@ export class QueuePage extends PageElement {
   }
 
   private async uploadRun (run: Run): Promise<void> {
-    if (this.uploading) return
-    const target = this.uploadTarget
+    const target = this.targetFor(run)
+    if (!target || this.uploading || this.run?.id !== run.id) return
     this.uploading = true
     this.uploadError = ''
     this.requestUpdate()
     try {
       const receipt = await post<UploadReceipt>(`api/queue/runs/${run.id}/upload`, { container_id: Number(target) })
-      if (this.run?.id === run.id) this.uploaded = {...this.uploaded, [target]: receipt}
+      this.uploaded = [...this.uploaded, {...receipt, target, runId: run.id, filename: run.filename}]
     } catch (error) {
-      if (this.run?.id === run.id) this.uploadError = message(error)
+      this.uploadError = `Order ${target} · ${message(error)}`
     } finally {
-      if (this.run?.id === run.id) this.uploading = false
+      this.uploading = false
       this.requestUpdate()
     }
   }
@@ -475,6 +523,7 @@ export class QueuePage extends PageElement {
               ? [...this.polarity, polarity] : this.polarity.filter(value => value !== polarity)
             this.schedule()
           }}>${polarity === 'pos' ? 'Positive' : 'Negative'}</label>`)}</div>
+        ${this.polarity.length ? nothing : html`<small class="field-error" role="alert">Select at least one polarity.</small>`}
         ${polarities.filter(polarity => this.polarity.includes(polarity)).map(polarity =>
           select(`Method (${polarity})`, this.method[polarity], ['', ...(options?.methods[polarity] ?? [])],
             change(value => { this.method[polarity] = value }), {disabled: !options}))}
@@ -485,10 +534,22 @@ export class QueuePage extends PageElement {
         ${textField('User', this.user, change(value => { this.user = value }), {disabled: this.data.mode === 'portal' && !this.data.employee})}
         ${textField('Queue name', this.queueName, change(value => { this.queueName = value }), {placeholder: 'Automatic (seed)'})}
         ${filenameHint('User', this.user)}${filenameHint('Queue name', this.queueName)}
-        ${textField('Injection volume (µL)', this.injVol, change(value => { this.injVol = value }), {type: 'number'})}
-        ${textField('QC frequency', this.qcFrequency, change(value => { this.qcFrequency = value }), {
-          type: 'number', placeholder: String(options?.qc_frequency ?? 16)
-        })}
+        <div>
+          ${textField('Sample volume (µL)', this.injVol, (value, badInput) => {
+            this.injVol = value; this.badVolumeInput = badInput; this.schedule()
+          }, {type: 'number', step: 'any', error: this.volumeError})}
+          ${!this.injVol && !this.badVolumeInput && options
+            ? html`<small class="muted">Using configured volume · ${options.sample_volume} µL</small>` : nothing}
+        </div>
+        <div>
+          ${textField('QC frequency', this.selection.qc_layout_name === 'no_layout' ? '' : this.qcFrequency,
+            (value, badInput) => {
+              this.qcFrequency = value; this.badFrequencyInput = badInput; this.schedule()
+            }, {
+              type: 'number', placeholder: this.selection.qc_layout_name === 'no_layout' ? 'QC is off' : String(options?.qc_frequency ?? ''),
+              disabled: this.selection.qc_layout_name === 'no_layout', error: this.frequencyError
+            })}
+        </div>
       </div>
       ${Object.keys(this.concentrations).length && options ? html`<fieldset><legend>Standard concentrations</legend>
         ${Object.entries(this.concentrations).map(([level, concentration]) => html`<div class="settings-grid">
@@ -523,6 +584,9 @@ export class QueuePage extends PageElement {
           this.sampleFile = undefined
           void this.loadLocalSamples()
         }}>Clear upload</button>` : nothing}
+        ${this.incompletePlate && this.sampleFile
+          ? html`${alert(this.sourceError)}
+            <button @click=${() => { void this.loadLocalSamples(true) }}>Use as vials</button>` : nothing}
         ${this.examples('Bundled sample tables', data.sample_examples, this.sampleExample, value => {
           this.sampleExample = value; void this.loadLocalSamples()
         })}
@@ -609,8 +673,13 @@ export class QueuePage extends PageElement {
         ${selection && selection.generations.length > 1 ? html`<fieldset><legend>Sample generations</legend>
           <div class="check-row">${selection.generations.map(group => html`<label>
             <input type="checkbox" .checked=${this.generations.includes(group.id)} @change=${(event: Event) => {
-              this.generations = (event.currentTarget as HTMLInputElement).checked ? [...this.generations, group.id]
-                : this.generations.filter(value => value !== group.id)
+              if ((event.currentTarget as HTMLInputElement).checked) {
+                this.excludedGenerations.delete(group.id)
+                this.generations = [...this.generations, group.id]
+              } else {
+                this.excludedGenerations.add(group.id)
+                this.generations = this.generations.filter(value => value !== group.id)
+              }
               void this.loadOrderSamples()
             }}>${group.label}</label>`)}</div></fieldset>` : nothing}
         ${selection?.plates.length && this.selection.queue_type === 'Plate' ? html`<fieldset><legend>Plates (first order)</legend>
@@ -626,7 +695,7 @@ export class QueuePage extends PageElement {
         ${placement.loose} loose${placement.derived ? ` · ${placement.derived} derived` : ''}</p>` : nothing}
       ${selection?.fallback_ids.length ? html`<p class="notice">No order items for ${selection.fallback_ids.join(', ')}.
         Showing all container samples.</p>` : nothing}
-      ${selection && !this.sourceLoading && !this.samples.length
+      ${selection && !this.sourceLoading && !this.sourceError && !this.samples.length && !this.portalDraft.conflicts.length
         ? data.employee ? html`<p class="notice" role="status">No samples found for this selection.</p>`
           : alert('No samples found in the launch container for this selection.')
         : nothing}`
@@ -634,7 +703,9 @@ export class QueuePage extends PageElement {
 
   private preview (run: Run): TemplateResult {
     const rows = this.formatted ? run.formatted : run.raw
-    const receipt = this.uploaded[this.uploadTarget]
+    const target = this.targetFor(run)
+    const receipts = this.uploaded.filter(receipt => receipt.runId === run.id)
+    const alreadyUploaded = receipts.some(receipt => receipt.target === target)
     return html`<div class="result-bar">
       <div class="button-row">
         <p class="muted">${rows.length} injections · ${run.filename}</p>
@@ -645,22 +716,27 @@ export class QueuePage extends PageElement {
       </div>
       <div class="button-row">
         ${this.data.mode === 'portal' ? html`
-          ${select('Upload target', this.uploadTarget, run.container_ids.map(String), target => {
-            this.uploadTarget = target; this.uploadError = ''; this.requestUpdate()
-          }, {disabled: this.uploading})}
-          <button class="primary" ?disabled=${this.uploading || Boolean(receipt)} @click=${() => { void this.uploadRun(run) }}>
-            ${this.uploading ? 'Uploading…' : 'Upload to B-Fabric'}
+          ${select('Upload target', target, run.container_ids.map(String), value => {
+            this.uploadTarget = value; this.requireUploadChoice = true; this.requestUpdate()
+          }, {disabled: this.uploading, empty: 'Choose an order'})}
+          <button class="primary" ?disabled=${this.uploading || !target || alreadyUploaded}
+            @click=${() => { void this.uploadRun(run) }}>
+            ${this.uploading ? 'Uploading…' : target ? `Upload to order ${target}` : 'Choose an upload target'}
           </button>` : nothing}
-        ${this.data.mode === 'local' || Object.keys(this.uploaded).length
+        ${this.data.mode === 'local' || receipts.length
           ? html`<a class="button primary" href=${url(`api/queue/runs/${run.id}/download`)}
               @click=${(event: Event) => this.download(event, `api/queue/runs/${run.id}/download`, run.filename)}>Download queue file</a>`
           : html`<button disabled title="Upload this run before downloading">Download queue file</button>`}
       </div>
     </div>
-    ${receipt ? html`<p class="notice success" role="status">${receipt.message}
-      ${receipt.url ? html`<a href=${receipt.url} target="_blank" rel="noopener">Open workunit</a>` : nothing}</p>` : nothing}
-    ${alert(this.uploadError)}
+    ${receipts.map(receipt => this.receiptView(receipt, false))}
     <qg-table .rows=${rows} label=${this.formatted ? 'Formatted queue' : 'Raw queue'}></qg-table>`
+  }
+
+  private receiptView (receipt: CompletedUpload, previous: boolean): TemplateResult {
+    return html`<p class="notice success" role=${previous ? nothing : 'status'}>
+      ${previous ? `Previous run · ${receipt.filename} · ` : ''}Order ${receipt.target} · ${receipt.message}
+      ${receipt.url ? html`<a href=${receipt.url} target="_blank" rel="noopener">Open workunit</a>` : nothing}</p>`
   }
 
   private combinations (): TemplateResult {
@@ -729,8 +805,21 @@ export class QueuePage extends PageElement {
             this.setPlatesAsVials((event.currentTarget as HTMLInputElement).checked)
           }}>Run plate samples as vials</label>
         </div>` : nothing}
+        ${this.platesAsVials && this.portalDraft.conflicts.length ? html`<fieldset>
+          <legend>Samples registered in multiple wells</legend>
+          <p>Select the original well to use for each vial, or exclude the sample.</p>
+          ${this.portalDraft.conflicts.map(conflict =>
+            select(conflict.name, conflict.choice, [...conflict.labels, 'Exclude sample'], choice => {
+              this.portalDraft.choose(conflict.key, choice)
+              this.samples = this.portalDraft.rows
+              this.schedule()
+            }, {empty: 'Choose a well'}))}
+        </fieldset>` : nothing}
         <qg-sample-table .rows=${this.samples} .suffix=${this.suffix} .suffixOptions=${suffixOptions}
-          .portal=${this.data.mode === 'portal'} @samples-change=${() => this.schedule()}
+          .portal=${this.data.mode === 'portal'} @samples-change=${(event: CustomEvent<SampleChange>) => {
+            if (this.data.mode === 'portal') this.portalDraft.record(event.detail)
+            this.schedule()
+          }}
           @sample-suffix-change=${(event: CustomEvent<string>) => { this.suffix = event.detail; this.schedule() }}>
         </qg-sample-table>
         ${alert(this.runError)}`
@@ -758,7 +847,7 @@ export class QueuePage extends PageElement {
           <h2>${data.mode === 'portal' ? 'Orders and samples' : 'Input'}</h2>
           ${data.mode === 'portal' ? this.portalSource(data) : this.localSource(data)}
           ${this.sourceLoading ? html`<p class="status" role="status">Loading samples…</p>` : nothing}
-          ${alert(this.sourceError)}
+          ${this.incompletePlate ? nothing : alert(this.sourceError)}
       </section>
       ${this.sidebar()}
       <section class="panel output" aria-label="Queue results">
@@ -768,6 +857,9 @@ export class QueuePage extends PageElement {
             this.requestUpdate()
           })}
           <div class="view">${this.content()}
+            ${this.tab === 'Queue preview' ? this.uploaded.filter(receipt => receipt.runId !== this.run?.id)
+              .map(receipt => this.receiptView(receipt, true)) : nothing}
+            ${alert(this.uploadError)}
             ${alert(this.downloadError)}
             ${this.downloadError && this.run ? html`<button @click=${() => {
               if (this.replaying) void this.loadReplay()

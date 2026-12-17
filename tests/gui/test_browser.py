@@ -102,7 +102,7 @@ def test_portal_generates_uploads_and_downloads_the_golden_queue(page: Page, por
     page.get_by_label("Queue name").fill("goldenref")
 
     expect(page.get_by_role("button", name="Download queue file")).to_be_disabled()
-    page.get_by_role("button", name="Upload to B-Fabric").click()
+    page.get_by_role("button", name="Upload to order 37180").click()
     expect(page.get_by_text("Would create workunit in container 37180", exact=False)).to_be_visible()
     with page.expect_download() as output:
         page.get_by_role("link", name="Download queue file").click()

@@ -26,3 +26,11 @@ Feature: Per-run parameter overrides
     And I upload to B-Fabric
     Then I download the queue CSV
     And the number of autoQC01 injections is at least 3
+
+  Scenario: Invalid settings prevent export
+    Given a generated queue
+    When I enter a nonpositive sample volume or QC frequency or clear the last polarity
+    Then the invalid setting is flagged and the current view stays open
+    And the old queue cannot be downloaded or uploaded
+    When I enter a positive sample volume and frequency and select a polarity
+    Then I can export the rebuilt queue

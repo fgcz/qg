@@ -42,7 +42,9 @@ def download(page: Page, label: str) -> tuple[str, Path]:
 
 def queue_csv(page: Page, container: int) -> tuple[str, list[dict[str, str]]]:
     tab(page, "Queue preview")
-    page.get_by_role("button", name="Upload to B-Fabric", exact=True).click()
+    target = page.get_by_role("combobox", name="Upload target", exact=True)
+    target.select_option(str(container))
+    page.get_by_role("button", name=f"Upload to order {container}", exact=True).click()
     expect(page.get_by_role("status").filter(has_text="Would create workunit")).to_contain_text(
         f"container {container}"
     )

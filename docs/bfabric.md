@@ -32,7 +32,9 @@ offered is Plate, Vial, or both for either source. The sample table shows the
 B-Fabric sample-type counts for the active choice. The selected sampler does not
 alter the Queue Type choices derived from the source.
 
-If samples were physically moved from an injection plate to vials, select **Run plate samples as vials** in **Edit samples**. The portal switches to a Vial queue and assigns positions using the selected sampler and starting well. Clear the checkbox to restore the recorded plate positions.
+If samples were physically moved from an injection plate to vials, select **Run plate samples as vials** in **Edit samples**. The portal switches to a Vial queue and assigns positions using the selected sampler and starting well. Clear the checkbox to restore the recorded plate positions. The draft keeps exclusions, names, groups and manual ordering when you convert or add orders. If a sample was registered in multiple wells, choose which well's edits to carry into the vial queue or exclude that sample.
+
+A single order is preselected as the upload destination. For multiple orders, choose **Upload target** before starting the upload. An explicit destination stays selected across rebuilds while that order is eligible. If you remove it, choose a new destination. The upload button shows the destination order ID. Download becomes available after the current run uploads successfully. Earlier upload receipts remain visible in Queue preview.
 
 Below the selection banner one line reports the sample types and the placement of
 the admitted samples: how many sit on injection plates (run as Plate), how many sit

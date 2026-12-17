@@ -240,7 +240,13 @@ def build_queue_parameters(
     """
     try:
         inj_vol = float(inj_vol_text) if inj_vol_text.strip() else None
+    except ValueError as exc:
+        raise ValueError("Sample volume must be a positive finite number.") from exc
+    try:
         qc_freq = int(qc_frequency_text) if qc_frequency_text.strip() else None
+    except ValueError as exc:
+        raise ValueError("QC frequency must be a positive whole number.") from exc
+    try:
         polarity = [p for p in ("pos", "neg") if polarity_flags.get(p)]
         method = {pol: val for pol, val in (("pos", method_pos), ("neg", method_neg)) if val}
         params = QueueParameters.model_validate(

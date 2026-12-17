@@ -19,7 +19,7 @@ from qg import __version__
 from qg.apps import queue_app_shared as shared
 from qg.apps.integrations.example_params import list_example_params, read_example_params
 from qg.apps.integrations.example_samples import list_example_sample_tables, read_example_sample_table
-from qg.apps.integrations.local_samples import parse_sample_table
+from qg.apps.integrations.local_samples import IncompletePlateTable, parse_sample_table
 from qg.config_models.loader import ConfigValidationError, QGConfiguration, qg_configuration
 from qg.params_models import PositionedQueueInput, QueueInput, QueueParameters, parse_queue_input, sanitize_path_segment
 from qg.sample_rows import PlateSampleRow, PlateSampleTable, VialSampleRow, VialSampleTable
@@ -100,17 +100,15 @@ class QueueDraft(BaseModel):
                 method_neg=self.method.get("neg") if "neg" in self.polarity else None,
                 randomization=self.randomization,
                 inj_vol_text=self.inj_vol,
-                qc_frequency_text=self.qc_frequency,
+                qc_frequency_text="" if combo.qc_layout_name == "no_layout" else self.qc_frequency,
                 start_position=self.start_position,
                 start_tray=self.start_tray,
                 level_concentrations=self.level_concentrations,
             )
         except ValueError as exc:
-            raise HTTPException(422, "Enter a numeric injection volume and a whole-number QC frequency.") from exc
+            raise HTTPException(422, str(exc)) from exc
         if params is None:
             raise HTTPException(422, error.errors(include_input=False)[0]["msg"] if error else "Invalid parameters.")
-        if params.inj_vol_override is not None and not math.isfinite(params.inj_vol_override):
-            raise HTTPException(422, "Injection volume must be a finite number.")
         return params
 
 
@@ -250,6 +248,7 @@ class QueueService:
             "wells": [f"{row}{col}" for row in layout.rows for col in layout.cols],
             "methods": {"pos": pos, "neg": neg},
             "qc_frequency": shared.resolve_default_qc_frequency(config, tech, pattern),
+            "sample_volume": config.samples.get_sample(tech, config.samples.DEFAULT_SAMPLE_ID).inj_vol,
             "qc_positions": qc.to_dicts() if qc is not None else [],
             "levels": sorted(levels),
         }
@@ -295,6 +294,13 @@ class QueueService:
         params_name: str,
     ) -> dict:
         params = queue_input.parameters
+        volume = params.inj_vol_override
+        if volume is not None and (volume <= 0 or not math.isfinite(volume)):
+            raise HTTPException(422, "Sample volume must be a positive finite number.")
+        if params.qc_frequency_override is not None and params.qc_frequency_override <= 0:
+            raise HTTPException(422, "QC frequency must be a positive whole number.")
+        if not params.polarity:
+            raise HTTPException(422, "Select at least one polarity.")
         try:
             result = shared.generate_queue(config, queue_input, params)
         except (KeyError, ConfigValidationError, pl.exceptions.PolarsError) as exc:
@@ -303,6 +309,8 @@ class QueueService:
             raise HTTPException(422, result.error)
         assert result.positioned_input is not None and result.raw_df is not None
         assert result.generated_df is not None and result.output_str is not None
+        if result.raw_df.is_empty() or result.generated_df.is_empty():
+            raise HTTPException(422, "The queue contains no injections.")
         filename = shared.queue_output_filename(params, list(containers), result.file_extension)
         assert filename is not None
         run = Run(
@@ -362,9 +370,11 @@ def _local_access() -> QueueAccess:
     return QueueAccess(_LOCAL)
 
 
-def _parsed(data: bytes, name: str) -> dict:
+def _parsed(data: bytes, name: str, *, as_vials: bool = False) -> dict:
     try:
-        table = parse_sample_table(data, name)
+        table = parse_sample_table(data, name, as_vials=as_vials)
+    except IncompletePlateTable as exc:
+        raise HTTPException(422, {"code": "incomplete_plate", "message": str(exc)}) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     if table.df.height > _SAMPLES:
@@ -396,8 +406,8 @@ def local_app(config_dir: Path | None = None) -> FastAPI:
         }
 
     @app.post("/api/samples/upload")
-    def upload(file: UploadFile):
-        return _parsed(uploaded_bytes(file), file.filename or "samples.csv")
+    def upload(file: UploadFile, as_vials: bool = False):
+        return _parsed(uploaded_bytes(file), file.filename or "samples.csv", as_vials=as_vials)
 
     @app.get("/api/samples/examples/{example_id}")
     def example(example_id: str, download: bool = False):

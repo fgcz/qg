@@ -78,6 +78,7 @@ export interface QueueOptions {
   wells: string[]
   methods: Record<Polarity, string[]>
   qc_frequency: number
+  sample_volume: number
   qc_positions: Row[]
   levels: number[]
 }
@@ -118,6 +119,10 @@ export function url (path: string): string {
   return new URL(path, document.baseURI).href
 }
 
+export class RequestError extends Error {
+  constructor (message: string, readonly status: number, readonly code?: string) { super(message) }
+}
+
 async function request (path: string, options: RequestInit): Promise<Response> {
   const response = await fetch(url(path), { cache: 'no-store', ...options })
   if (!response.ok) {
@@ -129,7 +134,10 @@ async function request (path: string, options: RequestInit): Promise<Response> {
     if (Array.isArray(detail)) {
       throw new Error(detail.map(item => `${item.loc?.slice(1).join(' › ')}: ${item.msg}`).join('\n'))
     }
-    throw new Error(typeof detail === 'string' ? detail : fallback)
+    if (detail && typeof detail === 'object' && 'message' in detail && typeof detail.message === 'string') {
+      throw new RequestError(detail.message, response.status, 'code' in detail ? String(detail.code) : undefined)
+    }
+    throw new RequestError(typeof detail === 'string' ? detail : fallback, response.status)
   }
   return response
 }
