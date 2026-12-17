@@ -27,3 +27,4 @@ bfabric_cache
 
 web/node_modules/
 !web/index.html
+!web/src/assets/fgcz-logo.png
