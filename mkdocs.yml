@@ -46,7 +46,11 @@ markdown_extensions:
       permalink: true
   - pymdownx.highlight:
       anchor_linenums: true
-  - pymdownx.superfences
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: pymdownx.superfences.fence_code_format
   - pymdownx.inlinehilite
   - pymdownx.snippets
 
@@ -64,6 +68,6 @@ nav:
       - User modes (auth): developers/user_modes.md
       - Deployment: developers/deployment.md
   - Developers:
-      - Shared app architecture: developers/marimo_shared_app_architecture.md
+      - Browser app architecture: developers/web_app_architecture.md
       - GitHub/GitLab sync: developers/forge_sync.md
       - History: developers/history.md

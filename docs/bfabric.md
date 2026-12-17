@@ -4,18 +4,17 @@ Most users never need this page. `qg` runs standalone — upload a sample table,
 a queue — with no FGCZ account (see the [local app](users/local_app.md)). This page
 covers the **B-Fabric portal app**: the FGCZ deployment that browses LIMS orders,
 loads samples directly, and uploads the generated queue back as a workunit. It
-requires the `qg[bfabric]` extra and a B-Fabric-authenticated session.
+requires the `ms-qg[bfabric]` extra and a B-Fabric-authenticated session.
 
 ## Install the portal extra
 
 ```bash
 # Adds B-Fabric auth, LIMS sample loading, workunit upload, and the GitLab launcher
-pip install 'qg[bfabric]'
+pip install 'ms-qg[bfabric]'
 uv sync                        # for development: installs the portal extra by default
 ```
 
-The core install (`pip install qg`) has no `bfabric`, `fastapi`, `starlette`, or
-`python-gitlab` dependency; the `qg[bfabric]` extra pulls them in.
+The standalone app uses FastAPI from the core install. The `ms-qg[bfabric]` extra enables B-Fabric sessions and GitLab review.
 
 ## Choose which B-Fabric samples to load
 
@@ -27,11 +26,13 @@ facility QC samples that were not ordered, from entering the user-sample queue
 accidentally.
 
 Choose **All container samples** to include every sample in the container. Both
-sources keep each sample's physical placement: plate-resident samples stay Plate
+sources default to the recorded placement: plate-resident samples stay Plate
 samples with their grid position, standalone samples are Vials, so the Queue Type
 offered is Plate, Vial, or both for either source. The sample table shows the
 B-Fabric sample-type counts for the active choice. The selected sampler does not
 alter the Queue Type choices derived from the source.
+
+If samples were physically moved from an injection plate to vials, select **Run plate samples as vials** in **Edit samples**. The portal switches to a Vial queue and assigns positions using the selected sampler and starting well. Clear the checkbox to restore the recorded plate positions.
 
 Below the selection banner one line reports the sample types and the placement of
 the admitted samples: how many sit on injection plates (run as Plate), how many sit
@@ -46,7 +47,7 @@ Deselecting a generation removes those samples before the Vial or Plate table is
 built, so it applies in both modes and feeds Edit Samples.
 
 If the generated queue does not fit the sampler ("Not enough positions"), the app
-switches to the ✎ Edit Samples tab once and shows the error there, so the
+opens the Edit samples tab and shows the error there, so the
 operator can deselect samples or generations.
 
 Projects and orders without order items fall back to all container samples. The
@@ -66,7 +67,7 @@ The portal app fails closed without a B-Fabric-authenticated request.
 **never set it in production.** The make targets set `BFABRICPY_CONFIG_ENV`
 explicitly so the selected instance does not depend on the developer's
 `~/.bfabricpy.yml` default. The deployed entry point is
-`uv run python src/qg/apps/bfabric_app.py` (needs `WebappIntegrationSettings`:
+`uv run uvicorn qg.apps.bfabric_app:app --root-path /queue-gen` (needs `WebappIntegrationSettings`:
 `VALIDATION_BFABRIC_INSTANCE`, `SUPPORTED_BFABRIC_INSTANCES`,
 `FEEDER_USER_CREDENTIALS`). For the authentication and employee/non-employee access
 model, see [user modes](developers/user_modes.md).
@@ -78,7 +79,7 @@ model, see [user modes](developers/user_modes.md).
 
 Both write `bfabric_cache/<instance>/bfabric_container.csv`, which the portal app
 reads; its "Refresh Projects" button re-runs the dev-style write for the running
-instance. These commands require the `qg[bfabric]` extra.
+instance. These commands require the `ms-qg[bfabric]` extra.
 
 ## Deployment
 

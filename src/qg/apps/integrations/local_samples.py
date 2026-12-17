@@ -1,7 +1,6 @@
 """Parse user-uploaded sample tables (CSV/XLSX) into the normalized schema.
 
-Pure functions — no marimo, no B-Fabric — so ``queue_app_local.py`` and the tests
-can call them directly. The output ``DataFrame`` matches the source-neutral row
+The standalone API and tests call the same parser. The output ``DataFrame`` matches the source-neutral row
 schemas in :mod:`qg.sample_rows` (``VialSampleRow`` / ``PlateSampleRow``), which is
 exactly what ``QueueBuilder.add_samples_from_dataframe`` consumes.
 """

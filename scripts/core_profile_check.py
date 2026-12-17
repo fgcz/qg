@@ -9,7 +9,8 @@ import sys
 
 _CORE_MODULES = (
     "qg",
-    "qg.apps.queue_app_local",
+    "qg.web.queue",
+    "qg.web.editor",
     "qg.cli.generate_queues",
     "qg.cli.validate_config",
 )
@@ -32,7 +33,6 @@ def main() -> int:
             "-m",
             "not bfabric",
             "--ignore=tests/gui",
-            "--ignore=tests/gui_local",
         ],
         check=True,
     )

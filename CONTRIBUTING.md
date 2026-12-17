@@ -9,13 +9,14 @@ management and Zensical for documentation.
 uv sync
 uv run playwright install chromium
 uv run pre-commit install --install-hooks
+make web
 uv run qg-validate
 uv run pytest
 ```
 
-The pre-commit hook runs Ruff, Pyright, deptry, and strict marimo validation.
+The pre-commit hook runs Ruff, Pyright and deptry. CI also type-checks and builds the Lit frontend with Node 22, runs its tests, and verifies that the packaged assets match the build.
 The pre-push hook mirrors the complete CI gate, including coverage, packaging,
-an isolated core-only profile, browser tests, and strict documentation. Run the
+an isolated core-only profile and strict documentation. The browser tests run in CI and can be run locally with `uv run pytest tests/gui`. Run the
 scheduled security check locally with:
 
 ```bash

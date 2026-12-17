@@ -1,6 +1,6 @@
 [project]
 name = "ms-qg"
-version = "0.14.0"
+version = "0.15.0"
 description = "Queue generation system for mass spectrometry instruments. Generates sample queues with QC injections for XCalibur, Chronos, and Hystar, with B-Fabric LIMS integration for sample loading and workunit upload."
 readme = "README.md"
 license = "Apache-2.0"
@@ -29,7 +29,9 @@ dependencies = [
     "cyclopts>=4.4.4",
     "fastexcel>=0.11",
     "loguru>=0.7.0",
-    "marimo>=0.23.9",
+    "fastapi>=0.128.0",
+    "python-multipart>=0.0.30",
+    "uvicorn",
     "polars",
     "pyarrow>=22.0.0",
     "pydantic>=2.12.5",
@@ -48,19 +50,18 @@ Changelog = "https://github.com/fgcz/qg/blob/main/CHANGELOG.md"
 # FGCZ B-Fabric portal extra: auth, LIMS sample loading, workunit upload, and the
 # GitLab-deployed launcher. The core install (and the local upload app) need none of it.
 bfabric = [
-    "bfabric>=1.16.1",
+    "bfabric>=1.24.2",
     # bfabric_asgi_auth and bfabric_rest_proxy are imported by src/qg/ at runtime
     # but are not published on PyPI, so uv resolves them from [tool.uv.sources] and
     # `pip install ms-qg[bfabric]` needs those git sources too (see docs/bfabric.md).
     "bfabric-asgi-auth",
     "bfabric-rest-proxy",
-    "fastapi>=0.128.0",
     "starlette>=0.50.0",
+    "itsdangerous>=2.2.0",
     "asgiref>=3.8",
     "pydantic-settings>=2.14.2",
     "pyyaml",
     "python-gitlab>=5.0.0",
-    "uvicorn",
 ]
 
 [tool.uv]
@@ -69,9 +70,9 @@ bfabric = [
 default-groups = ["dev", "portal"]
 
 [tool.uv.sources]
-bfabric = { git = "https://github.com/fgcz/bfabricPy", subdirectory = "bfabric", rev = "main" }
-bfabric-asgi-auth = { git = "https://github.com/fgcz/bfabricPy", subdirectory = "bfabric_asgi_auth", rev = "main" }
-bfabric-rest-proxy = { git = "https://github.com/fgcz/bfabricPy", subdirectory = "bfabric_rest_proxy", rev = "main" }
+bfabric = { git = "https://github.com/fgcz/bfabricPy", subdirectory = "bfabric", tag = "bfabric/1.24.2" }
+bfabric-asgi-auth = { git = "https://github.com/fgcz/bfabricPy", subdirectory = "bfabric_asgi_auth", tag = "bfabric/1.24.2" }
+bfabric-rest-proxy = { git = "https://github.com/fgcz/bfabricPy", subdirectory = "bfabric_rest_proxy", tag = "bfabric/1.24.2" }
 
 [build-system]
 requires = ["hatchling>=1.27"]
@@ -87,7 +88,7 @@ dev = [
     "pytest>=9.0.2",
     "pytest-cov>=7.0.0",
     "pytest-mock>=3.15.1",
-    "pytest-bdd>=7.3",
+    "httpx2>=2.0.0",
     "pytest-playwright>=0.5",
     "playwright>=1.45",
     "ruff>=0.9.0",
@@ -117,6 +118,7 @@ artifacts = [
     "src/qg/examples/sample_tables/*.csv",
     "src/qg/examples/sample_tables/*.xlsx",
     "src/qg/examples/params/*.json",
+    "src/qg/web/static/**",
 ]
 
 # qg_configs/ lives at the repo root, so a wheel would not carry it and an
@@ -137,12 +139,10 @@ qg-editor = "qg.gitlab.launcher:launch_config_editor"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-v --tb=short -m 'not bfabric_test_instance'"
+addopts = "-v --tb=short"
 filterwarnings = ["ignore::DeprecationWarning"]
 markers = [
-    "bfabric_test_instance: GUI scenario executed against the real fgcz-bfabric-test.uzh.ch instance (requires QG_BFABRIC_TEST_PAT). Excluded from default runs.",
     "bfabric: requires the ms-qg[bfabric] extra (B-Fabric packages). Skipped/deselected on a core-only install via '-m \"not bfabric\"'.",
-    "local_gui: Playwright scenario for the standalone local queue app (no B-Fabric required).",
 ]
 
 [tool.ruff]
@@ -184,9 +184,7 @@ quote-style = "double"
 [tool.pyright]
 pythonVersion = "3.13"
 include = ["src/qg"]
-exclude = [
-    "src/qg/apps",         # marimo apps have looser typing
-]
+exclude = ["src/qg/apps"]
 typeCheckingMode = "standard"
 reportUndefinedVariable = "error"
 reportMissingImports = "error"
@@ -206,4 +204,4 @@ extend_exclude = ["docs/examples/figures"]
 
 [tool.deptry.per_rule_ignores]
 # Runtime backends discovered through package entry points rather than imports.
-DEP002 = ["pyarrow"]
+DEP002 = ["pyarrow", "python-multipart", "itsdangerous", "httpx2"]

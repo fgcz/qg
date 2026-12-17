@@ -1,9 +1,7 @@
-"""Shared B-Fabric authentication wrapper for marimo (ASGI) and Dash (WSGI) apps."""
+"""Shared B-Fabric authentication middleware for the qg API and WSGI apps."""
 
 import secrets
-from pathlib import Path
 
-import marimo
 from asgiref.wsgi import WsgiToAsgi, WsgiToAsgiInstance
 from bfabric.experimental.webapp_integration_settings import WebappIntegrationSettings
 from bfabric_asgi_auth import BfabricAuthMiddleware, HTMLRenderer, create_bfabric_validator
@@ -35,15 +33,8 @@ class _InjectMetaMiddleware:
     """Pure ASGI middleware that injects app_config (and a serializable copy of
     the authenticated B-Fabric session) into scope["meta"].
 
-    Uses raw ASGI interface instead of BaseHTTPMiddleware to ensure scope
-    mutations are visible to downstream apps (e.g. marimo).
-
-    Marimo >= 0.23.4 coerces scope["user"] into a {username, is_authenticated,
-    display_name} dict before exposing it via ``mo.app_meta().request.user``
-    (PR #9406, for msgspec IPC). That strips the BfabricUser methods we need,
-    so we stash the underlying SessionData as a plain dict in
-    ``scope["meta"]["bfabric_session_data"]``; ``resolve_app_session`` rebuilds
-    a BfabricUser from it.
+    The serialized session is also available to the WSGI adapter, where an
+    ASGI user object is unavailable.
     """
 
     def __init__(self, app, app_config: AppConfig) -> None:
@@ -79,11 +70,11 @@ class _MetaExposingWsgiToAsgi(WsgiToAsgi):
         await _MetaExposingWsgiInstance(self.wsgi_application, self.duplicate_header_limit)(scope, receive, send)
 
 
-def _apply_auth_stack(app: FastAPI, *, app_name: str, mount_path: str) -> None:
+def apply_bfabric_auth(app: FastAPI, *, app_name: str, mount_path: str) -> None:
     """Add the B-Fabric session + auth + meta-injection middleware stack to `app`.
 
     Framework-agnostic: it only sets ``scope["meta"]`` / ``scope["user"]`` around
-    whatever app is mounted below it (marimo ASGI or a WSGI-wrapped Dash app).
+    the API or a mounted WSGI app.
     """
     app_config = AppConfig()
     token_validator = create_bfabric_validator(settings=app_config)
@@ -105,34 +96,6 @@ def _apply_auth_stack(app: FastAPI, *, app_name: str, mount_path: str) -> None:
     )
 
 
-def create_bfabric_fastapi_app(
-    marimo_app_path: Path,
-    *,
-    app_name: str,
-    mount_path: str = "/",
-    test_mode: bool = False,
-) -> FastAPI:
-    """Create a FastAPI app with B-Fabric auth wrapping a marimo app.
-
-    `app_name` namespaces the session cookie so co-hosted apps under the same
-    domain (portal/Caddy routing /<name>/*) don't share session state.
-    `mount_path` scopes the cookie's Path attribute; pass the same value as
-    uvicorn's --root-path when set.
-
-    When `test_mode=True`, the B-Fabric auth and config-injection middlewares
-    are skipped — the marimo app is mounted directly and `resolve_app_session`
-    must be stubbed via `qg.bfabric_utils._TEST_SESSION_FACTORY`.
-    """
-    app = FastAPI()
-    if not test_mode:
-        _apply_auth_stack(app, app_name=app_name, mount_path=mount_path)
-
-    server = marimo.create_asgi_app().with_app(path="/", root=str(marimo_app_path.resolve()))
-    app.mount("/", server.build())
-
-    return app
-
-
 def create_bfabric_wsgi_app(
     wsgi_app,
     *,
@@ -143,14 +106,14 @@ def create_bfabric_wsgi_app(
     """Create a FastAPI app with B-Fabric auth wrapping a WSGI app (e.g. a Dash
     server).
 
-    Same auth stack as :func:`create_bfabric_fastapi_app`; the WSGI app is
+    Uses :func:`apply_bfabric_auth`; the WSGI app is
     wrapped so the authenticated session (``scope["meta"]``) is exposed to it via
     ``environ[WSGI_META_KEY]``. In `test_mode` the middlewares are skipped and the
     session must be stubbed via `qg.bfabric_utils._TEST_SESSION_FACTORY`.
     """
     app = FastAPI()
     if not test_mode:
-        _apply_auth_stack(app, app_name=app_name, mount_path=mount_path)
+        apply_bfabric_auth(app, app_name=app_name, mount_path=mount_path)
 
     app.mount("/", _MetaExposingWsgiToAsgi(wsgi_app))
 

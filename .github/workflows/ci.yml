@@ -48,7 +48,6 @@ jobs:
         run: >-
           uv run --no-sync pytest
           --ignore=tests/gui
-          --ignore=tests/gui_local
           --cov=qg
           --cov-branch
           --cov-report=xml:coverage.xml
@@ -116,7 +115,7 @@ jobs:
       - name: Install the wheel on the floor interpreter
         run: |
           uv venv --python 3.13 --seed .venv-floor
-          .venv-floor/bin/pip install dist/ms_qg-*.whl pytest pytest-mock pytest-bdd xlsxwriter
+          .venv-floor/bin/pip install dist/ms_qg-*.whl pytest pytest-mock httpx2 xlsxwriter
       - name: Import, CLI and bundled-config checks
         run: |
           .venv-floor/bin/python -c "import qg"
@@ -126,8 +125,7 @@ jobs:
         run: >-
           .venv-floor/bin/python -m pytest
           --ignore=tests/gui
-          --ignore=tests/gui_local
-          -m "not bfabric and not bfabric_test_instance and not local_gui"
+          -m "not bfabric"
 
   docs:
     runs-on: ubuntu-latest
@@ -165,7 +163,7 @@ jobs:
         run: uv run --no-sync python -m pyright
 
   # Core-install gate: prove `qg` installs, imports, and its non-B-Fabric tests
-  # pass WITHOUT the portal extra (no bfabric/fastapi/starlette/python-gitlab).
+  # pass WITHOUT the portal extra (no B-Fabric or GitLab libraries).
   # Syncs only the `dev` group, omitting the `portal` default-group; asserts
   # bfabric is absent, then runs the B-Fabric-free suite. Guards the publication
   # path (a plain `pip install qg` stays B-Fabric-free).
@@ -189,7 +187,7 @@ jobs:
       - name: Run core profile checks
         run: uv run --no-sync --no-group portal python scripts/core_profile_check.py
 
-  # Browser suite: tests/gui (portal app) + tests/gui_local (standalone app),
+  # Browser suite for the local, portal and editor apps,
   # driven in headless Chromium via pytest-playwright. Runs on Microsoft's
   # official Playwright image, which ships the browsers AND their ~67 apt system
   # libs pre-baked — so this job needs no `playwright install` and no apt step.
@@ -215,23 +213,20 @@ jobs:
       - name: Sync (dev + portal)
         run: uv sync --frozen
       - name: Run GUI tests
-        run: uv run --no-sync pytest tests/gui tests/gui_local
+        run: uv run --no-sync pytest tests/gui
 
-  # Static lint of the marimo apps. --strict makes warnings (e.g. the
-  # branch-expression rule, where a bare mo.md(...) inside if/elif/else is
-  # computed then discarded so the output never renders) fail the pipeline.
-  marimo-check:
+  frontend:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-      - name: Install uv
-        uses: astral-sh/setup-uv@v8.2.0
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
-          enable-cache: true
-      - name: Install Python
-        run: uv python install
-      - name: Sync (dev + portal)
-        run: uv sync --frozen
-      - name: marimo check (strict)
-        run: uv run --no-sync marimo check --strict src/qg/apps/queue_app.py src/qg/apps/queue_app_local.py src/qg/apps/config_editor.py
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build and test the frontend
+        run: make web
+      - name: Verify the packaged assets match the frontend sources
+        run: |
+          git status --short -- src/qg/web/static
+          test -z "$(git status --porcelain -- src/qg/web/static)"

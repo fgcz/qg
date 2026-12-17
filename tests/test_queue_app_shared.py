@@ -39,14 +39,11 @@ from qg.apps.queue_app_shared import (
     generation_label,
     is_capacity_error,
     load_methods_table,
-    make_mixed_order_note,
-    make_source_queue_type_field,
     params_json_filename,
     queue_output_filename,
     resolve_default_qc_frequency,
     resolve_output_format,
     resolve_qc_layout_preview,
-    sanitized_segment_hint,
     suffix_options_for_tech,
     synthesize_local_orders,
     validate_selection,
@@ -640,75 +637,6 @@ class TestSuffixOptionsForTech:
         # "none" (the value= default) must be a valid option for every tech area.
         for tech in ("Proteomics", "Metabolomics", "Lipidomics", "unknown"):
             assert suffix_options_for_tech(config, tech)[0] == "none"
-
-
-# ---------------------------------------------------------------------------
-# Queue Type widget factories
-# ---------------------------------------------------------------------------
-
-
-class TestMakeSourceQueueTypeField:
-    """Portal Queue Type follows only the selected B-Fabric source."""
-
-    @pytest.mark.parametrize(
-        ("has_plates", "has_vials", "options", "default"),
-        [
-            (True, False, ["Plate"], "Plate"),
-            (False, True, ["Vial"], "Vial"),
-            (True, True, ["Vial", "Plate"], "Vial"),
-            (False, False, [], None),
-        ],
-    )
-    def test_options_and_default(self, has_plates, has_vials, options, default):
-        field = make_source_queue_type_field(has_plates=has_plates, has_vials=has_vials)
-
-        assert list(field.options) == options
-        assert field.value == default
-
-
-# ---------------------------------------------------------------------------
-# make_mixed_order_note
-# ---------------------------------------------------------------------------
-
-
-class TestMakeMixedOrderNote:
-    """Inline red note shown only when an order holds both plates and vials."""
-
-    def test_mixed_returns_red_note(self):
-        note = make_mixed_order_note(has_plates=True, has_vials=True)
-        assert "injection-plate samples (Plate) and storage-box or loose samples (Vial)" in note
-        assert "color:crimson" in note
-
-    @pytest.mark.parametrize(
-        ("has_plates", "has_vials"),
-        [(True, False), (False, True), (False, False)],
-    )
-    def test_non_mixed_returns_empty(self, has_plates, has_vials):
-        assert make_mixed_order_note(has_plates=has_plates, has_vials=has_vials) == ""
-
-
-# ---------------------------------------------------------------------------
-# sanitized_segment_hint
-# ---------------------------------------------------------------------------
-
-
-class TestSanitizedSegmentHint:
-    """Sidebar feedback showing what a rewritten path segment becomes."""
-
-    @staticmethod
-    def _field(value: str):
-        import marimo as mo
-
-        return mo.ui.text(value=value, label="Queue name")
-
-    def test_shows_sanitized_value_when_rewritten(self):
-        (hint,) = sanitized_segment_hint("Queue name", self._field("Hello World"))
-
-        assert "Hello_World" in hint.text
-
-    @pytest.mark.parametrize("value", ["", "   ", "already_safe"])
-    def test_silent_when_nothing_changed(self, value: str):
-        assert sanitized_segment_hint("Queue name", self._field(value)) == []
 
 
 # ---------------------------------------------------------------------------

@@ -35,24 +35,11 @@ repos:
         pass_filenames: false
         stages: [pre-commit]
 
-      - id: marimo-check
-        name: marimo check (strict)
-        entry: >-
-          uv run --frozen marimo check --strict
-          src/qg/apps/queue_app.py
-          src/qg/apps/queue_app_local.py
-          src/qg/apps/config_editor.py
-        language: system
-        always_run: true
-        pass_filenames: false
-        stages: [pre-commit]
-
       - id: pytest-coverage
         name: tests and coverage
         entry: >-
           uv run --frozen pytest -x -q
           --ignore=tests/gui
-          --ignore=tests/gui_local
           --cov=qg
           --cov-branch
           --cov-report=xml:coverage.xml
@@ -94,7 +81,7 @@ repos:
       # Manual: the `gui` job in ci.yml is the blocking gate.
       - id: gui-tests
         name: browser GUI tests
-        entry: uv run --frozen pytest tests/gui tests/gui_local
+        entry: uv run --frozen pytest tests/gui
         language: system
         always_run: true
         pass_filenames: false

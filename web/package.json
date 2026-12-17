@@ -1,0 +1,36 @@
+{
+  "name": "qg-web",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "check": "tsc --noEmit",
+    "build": "npm run check && vite build",
+    "test": "tsx --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/commands": "6.11.1",
+    "@codemirror/lang-json": "6.0.2",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/legacy-modes": "6.5.5",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.43.15",
+    "@lezer/highlight": "1.2.5",
+    "lit": "3.2.1",
+    "plotly.js-dist-min": "4.0.0",
+    "tabulator-tables": "6.5.2",
+    "toml-eslint-parser": "1.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "24.13.6",
+    "@types/plotly.js": "3.0.14",
+    "@types/tabulator-tables": "6.3.6",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2",
+    "vite": "8.3.0"
+  }
+}

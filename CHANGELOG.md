@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- Guide configuration edits through their prerequisites and offer draft-aware reference choices in tables and TOML.
+- Create missing configuration entries from unresolved table references and return to the original cell.
+
+### Changed
+- Replaced the local queue app, B-Fabric queue app and configuration editor with a shared Lit/Vite frontend served by FastAPI.
+- Use compact Tabulator grids for configuration editing, queue previews, sample editing, and B-Fabric order selection.
+- Use CodeMirror with TOML highlighting and line numbers in the config editor.
+- Remove repeated tab titles and tighten spacing above config tables and TOML fields.
+- Remove repeated queue tab titles and group sample controls above the grid.
+- Show a run summary and a foldable, syntax-highlighted JSON view in the Parameters tab.
+- Show sample counts and an injection breakdown in the Parameters summary.
+- Keep selected orders in the first rows of the B-Fabric order table and add a Clear selection button.
+- Use dropdown filters for categorical columns such as Technology and Sample type.
+
+### Fixed
+- Browser launchers select another port when the default is occupied. Repeated editor preview launches reopen the matching server.
+- Read authenticated B-Fabric requests correctly and scope session cookies to the configured portal paths.
+
 ## [0.14.0] - 2026-12-10
 
 ### Added

@@ -1,0 +1,52 @@
+import { LitElement, html, nothing } from 'lit'
+import type { TemplateResult } from 'lit'
+import { live } from 'lit/directives/live.js'
+import { repeat } from 'lit/directives/repeat.js'
+
+import type { Cell } from './api.ts'
+
+export class PageElement extends LitElement {
+  protected override createRenderRoot (): HTMLElement {
+    return this
+  }
+}
+
+export function select (
+  label: string, value: string, options: readonly string[], update: (value: string) => void,
+  settings: { empty?: string, disabled?: boolean } = {}
+): TemplateResult {
+  return html`<label class="control">${label}
+    <select aria-label=${label} ?disabled=${settings.disabled || options.length === 0}
+      @change=${(event: Event) => update((event.currentTarget as HTMLSelectElement).value)}>
+      ${settings.empty === undefined ? nothing : html`<option value="" .selected=${live(value === '')}>${settings.empty}</option>`}
+      ${repeat(options, option => option, option =>
+        html`<option .value=${option} .selected=${live(option === value)}>${option || 'None'}</option>`)}
+    </select>
+  </label>`
+}
+
+export function textField (
+  label: string, value: string, update: (value: string) => void,
+  settings: { type?: string, placeholder?: string, disabled?: boolean } = {}
+): TemplateResult {
+  return html`<label class="control">${label}
+    <input aria-label=${label} type=${settings.type ?? 'text'} .value=${value} placeholder=${settings.placeholder ?? ''}
+      ?disabled=${settings.disabled ?? false}
+      @input=${(event: Event) => update((event.currentTarget as HTMLInputElement).value)}>
+  </label>`
+}
+
+export function alert (error: string): TemplateResult | typeof nothing {
+  return error ? html`<p class="notice error" role="alert">${error}</p>` : nothing
+}
+
+export function display (value: Cell | undefined): string {
+  return value == null ? '' : String(value)
+}
+
+export function tabBar (options: readonly string[], active: string, choose: (value: string) => void): TemplateResult {
+  return html`<nav class="tabs" aria-label="Views">${options.map(tab =>
+    html`<button type="button" aria-current=${tab === active ? 'page' : 'false'}
+      @click=${() => choose(tab)}>${tab}</button>`)}
+  </nav>`
+}

@@ -2,7 +2,7 @@
 
 Ready-to-upload sample tables for the **standalone local queue app**
 (`make app-local`, `qg-app-local`, or
-`uv run marimo run src/qg/apps/queue_app_local.py`). Upload one on the app's
+`uv run --no-group portal qg-app-local`). Upload one on the app's
 landing page, configure the queue, then preview/download — no B-Fabric needed.
 
 You don't have to download these first: the local app's landing page has a

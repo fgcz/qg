@@ -97,7 +97,10 @@ the [web-apps repo](https://gitlab.bfabric.org/proteomics/web-apps) and run
 
 ```bash
 # Run the standalone local app (CSV/XLSX upload, no B-Fabric)
-make app-local                                  # or: uv run marimo run src/qg/apps/queue_app_local.py
+make app-local                                  # or: uv run --no-group portal qg-app-local
+
+# Rebuild the bundled Lit frontend after changes to web/
+make web
 
 # Run the B-Fabric portal app against production (needs ms-qg[bfabric]; auth-bypass for local dev)
 make app
@@ -127,7 +130,7 @@ uv run pytest tests/test_file.py::test_name -v
 ### Install profiles
 
 - **Core** (`pip install ms-qg`): the local app + `qg`/`qg-validate` CLIs. No
-  `bfabric`, `fastapi`, `starlette`, or `python-gitlab`. `uv sync --no-group portal`
+  `bfabric` or `python-gitlab`. `uv sync --no-group portal`
   reproduces this in-repo.
 - **Portal** (`pip install 'ms-qg[bfabric]'`): adds B-Fabric auth, LIMS loading,
   workunit upload, and the GitLab launcher. `uv sync` installs it by default in
@@ -144,7 +147,7 @@ uv run pytest tests/test_file.py::test_name -v
 | `qg-find-projects` | `qg.cli.find_projects` | Project discovery utility | `ms-qg[bfabric]` |
 | `qg-refresh-cache` | `qg.cli.refresh_cache` | Refresh B-Fabric container caches | `ms-qg[bfabric]` |
 | `qg-app` | `qg.gitlab.launcher` | Launch portal queue app (GitLab deployment) | `ms-qg[bfabric]` |
-| `qg-editor` | `qg.gitlab.launcher` | Launch marimo config editor (GitLab deployment) | `ms-qg[bfabric]` |
+| `qg-editor` | `qg.gitlab.launcher` | Launch configuration editor (GitLab deployment) | `ms-qg[bfabric]` |
 
 > The Dash config editor (`qg-config-viewer`, `qg-editor-dash`) lives in the
 > separate **`qg-dash`** package (sibling `../qg_dash` repo), which depends on
@@ -266,7 +269,7 @@ CSV / XML Output
 | `logging_setup.py` | Loguru logging configuration |
 | `config_models/` | Package: `loader.py`, `formatting.py`, `methods.py`, `positions.py`, `structure.py`, `ui.py` |
 | `gitlab/` | Package: GitLab deployment, config sync (`launcher.py`, `service.py`, `config_bridge.py`, `settings.py`, `_git.py`) |
-| `viz/` | Package: app-agnostic visualization helpers, no marimo dependency (`plate.py`) |
+| `viz/` | Package: app-agnostic visualization helpers, Python figure builders (`plate.py`) |
 | `bfabric_samples.py` | B-Fabric order-item/container sample retrieval and classification |
 | `bfabric_utils.py` | B-Fabric session resolution and workunit upload |
 
@@ -276,7 +279,7 @@ CSV / XML Output
 
 **Only these modules may read/write files in `qg_configs/`:**
 - `config_models/loader.py` - loads configs via `qg_configuration()`
-- `apps/config_editor.py` - edits config files directly
+- `web/editor.py` - edits config files in save mode
 
 **All other modules MUST access configs through `QGConfiguration`** returned by `qg_configuration()`:
 ```python
@@ -303,31 +306,15 @@ Never use `pl.read_csv()` or `Path().read_text()` to read config files directly 
 
 ### Apps (`src/qg/apps/`)
 
-Both queue apps are thin marimo notebooks over a shared, B-Fabric-free pipeline
-(`queue_app_shared.py`) plus swappable source/sink integrations
-(`apps/integrations/`). The portal app imports B-Fabric; the local app does not.
+One Lit/Vite bundle under `web/` provides local and B-Fabric queue modes and the configuration editor. FastAPI serves it from `src/qg/web/static/`. Commit the static bundle after running `make web`.
 
-| App | Purpose | Needs B-Fabric |
-|-----|---------|----------------|
-| `apps/queue_app.py` | Portal Marimo GUI (B-Fabric order browser + workunit upload) | yes |
-| `apps/queue_app_local.py` | Standalone GUI: CSV/XLSX upload + local download | no |
-| `apps/queue_app_shared.py` | Shared pipeline helpers (build/generate/filenames/downloads) — no marimo cells, no B-Fabric | no |
-| `apps/launcher_local.py` | `qg-app-local` entry point (runs `queue_app_local.py`) | no |
-| `apps/config_editor.py` | Marimo configuration editor (binds to `editor_core`) | yes |
-| `apps/editor_core.py` | Framework-neutral config-editor core (TOML/table (de)serialization, `compact_toml`, payload→`QGConfiguration`); used by the marimo editor here and reused by the separate `qg-dash` package | no |
-| `apps/_bfabric_auth.py` | Shared B-Fabric auth: `create_bfabric_fastapi_app` (marimo/ASGI) + `create_bfabric_wsgi_app` (WSGI, used by `qg-dash`) | yes |
-| `apps/bfabric_app.py` | B-Fabric integrated queue app | yes |
-| `apps/bfabric_app_editor.py` | B-Fabric integrated marimo config editor (ASGI) | yes |
+| Entry point | API module | B-Fabric |
+|-------------|------------|----------|
+| `qg-app-local` | `qg.web.queue` | — |
+| `qg-app` / `qg.apps.bfabric_app:app` | `qg.web.portal` | `ms-qg[bfabric]` |
+| `qg-editor` / `qg.apps.bfabric_app_editor:app` | `qg.web.editor` | `ms-qg[bfabric]` for save/review |
 
-**Integrations (`src/qg/apps/integrations/`):** `local_samples.py` (pure CSV/XLSX
-parser → normalized `sample_rows` schema), `bfabric_workunit.py` (workunit
-payload), `bfabric_context.py`
-(session). The `local_*` modules import no B-Fabric; the `bfabric_*` modules need
-the `ms-qg[bfabric]` extra. Both notebooks honor a variable-name contract
-(`full_samples_df`, `selected_orders`, `container_has_*`, `queue_input`,
-`queue_output_str`, …) so the shared cells and the GUI tests are identical.
-
-**B-Fabric session in the portal app:** `resolve_app_session()` in `bfabric_utils.py` returns an `AppSession` that bundles the per-request context (`client`, `is_employee`, `entity_id`, `instance_slug`, ...). The portal app's first cell unpacks it; downstream cells branch on `is_employee` (employees browse all containers; non-employees are pinned to `entity_id`). The local app has no session — its source cells synthesize `selected_orders` from the uploaded `container_id` column.
+Queue generation uses the existing Python engine. Keep browser behavior in TypeScript, API permission checks in the portal routes, and reusable Python logic in `qg.apps.queue_app_shared`, `qg.apps.editor_core`, and `qg.apps.integrations`. Run `uv run pytest tests/test_web.py tests/test_web_portal.py tests/gui` for changes to the web flows. See [browser architecture](docs/developers/web_app_architecture.md).
 
 ### Config Files (`qg_configs/`)
 
@@ -609,7 +596,7 @@ by the CI `pages` job. Organized by audience:
 | `users/editor_guide.md` | Config editor usage guide |
 | `reference/algorithm.md` | Queue generation pipeline details |
 | `reference/config.md` | Configuration file + queue-parameters reference |
-| `developers/user_modes.md` | Auth/security requirements spec for the portal app (`queue_app.py`) |
+| `developers/user_modes.md` | Auth/security requirements spec for the portal app (`qg.web.portal`) |
 | `developers/deployment.md` | Production/test deployment reference |
 | `developers/history.md` | Development chronology (Jan–Feb 2026 rewrite) |
 

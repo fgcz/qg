@@ -3,7 +3,7 @@
 # Version component bumped by `make release` (patch, minor or major).
 PART ?= patch
 
-.PHONY: help app app-test app-local app-all app-type app-review editor editor-preview editor-review validate settings-init projects projects-all projects-plates sync sync-dry sync-tags release release-dry _check-not-fgcz
+.PHONY: help web app app-test app-local app-all app-type app-review editor editor-preview editor-review validate settings-init projects projects-all projects-plates sync sync-dry sync-tags release release-dry _check-not-fgcz
 
 help:
 	@echo "Queue Generation System"
@@ -11,14 +11,15 @@ help:
 	@echo "Usage: make <target>"
 	@echo ""
 	@echo "Targets:"
-	@echo "  app              Run the marimo GUI app against production (active projects)"
-	@echo "  app-test         Run the marimo GUI app against the test B-Fabric instance"
+	@echo "  web              Build the Lit/Vite frontend"
+	@echo "  app              Run the browser app against production (active projects)"
+	@echo "  app-test         Run the browser app against the test B-Fabric instance"
 	@echo "  app-local        Run the standalone CSV/XLSX upload app (no B-Fabric)"
-	@echo "  app-all          Run the marimo GUI app (all projects)"
-	@echo "  app-type         Run the marimo GUI app (with Vial/Plate type column)"
+	@echo "  app-all          Run the browser app (all projects)"
+	@echo "  app-type         Run the browser app (with Vial/Plate type column)"
 	@echo "  app-review       Run the queue app with git pull (production)"
 	@echo "  editor           Run the config editor app (no review workflow)"
-	@echo "  editor-preview   Run the marimo config editor in preview-only mode"
+	@echo "  editor-preview   Run the config editor in preview-only mode"
 	@echo "  editor-review    Run the config editor with git pull (review workflow)"
 	@echo "  validate         Validate all configuration files"
 	@echo "  settings-init    Create .qg_settings.toml from the example (GitLab review)"
@@ -33,38 +34,43 @@ help:
 	@echo ""
 	@echo "Production deployments live under ../web-apps/portal/."
 
+web:
+	npm --prefix web ci
+	npm --prefix web test
+	npm --prefix web run build
+
 # Guard: dev targets below set QG_ALLOW_UNAUTHENTICATED=1 (disables auth). Refuse on fgcz* hosts.
 _check-not-fgcz:
 	@if hostname | grep -qi fgcz; then echo "Refusing dev-mode target on fgcz host."; exit 1; fi
 
-# Run the marimo GUI app against production (active projects). Keep the instance
+# Run the browser app against production (active projects). Keep the instance
 # explicit: many developer configs intentionally default to TEST.
 app: _check-not-fgcz
-	BFABRICPY_CONFIG_ENV=PRODUCTION QG_ALLOW_UNAUTHENTICATED=1 uv run marimo run src/qg/apps/queue_app.py
+	BFABRICPY_CONFIG_ENV=PRODUCTION QG_ALLOW_UNAUTHENTICATED=1 uv run qg-app --no-pull
 
-# Run the marimo GUI app against the test B-Fabric instance.
+# Run the browser app against the test B-Fabric instance.
 app-test: _check-not-fgcz
-	BFABRICPY_CONFIG_ENV=TEST QG_ALLOW_UNAUTHENTICATED=1 uv run marimo run src/qg/apps/queue_app.py
+	BFABRICPY_CONFIG_ENV=TEST QG_ALLOW_UNAUTHENTICATED=1 uv run qg-app --no-pull
 
 # Run the standalone local app (CSV/XLSX upload, no B-Fabric, no auth bypass needed)
 app-local:
-	uv run marimo run src/qg/apps/queue_app_local.py
+	uv run --no-group portal qg-app-local
 
-# Run the marimo GUI app (all projects)
+# Run the browser app (all projects)
 app-all: _check-not-fgcz
-	BFABRICPY_CONFIG_ENV=PRODUCTION QG_ALLOW_UNAUTHENTICATED=1 uv run marimo run src/qg/apps/queue_app.py -- --all-projects
+	BFABRICPY_CONFIG_ENV=PRODUCTION QG_ALLOW_UNAUTHENTICATED=1 uv run qg-app --no-pull --all-projects
 
-# Run the marimo GUI app (with Vial/Plate type column from cache)
+# Run the browser app (with Vial/Plate type column from cache)
 app-type: _check-not-fgcz
-	BFABRICPY_CONFIG_ENV=PRODUCTION QG_ALLOW_UNAUTHENTICATED=1 uv run marimo run src/qg/apps/queue_app.py -- --container-type
+	BFABRICPY_CONFIG_ENV=PRODUCTION QG_ALLOW_UNAUTHENTICATED=1 uv run qg-app --no-pull --container-type
 
 # Run the config editor (no review workflow)
 editor: _check-not-fgcz
-	QG_ALLOW_UNAUTHENTICATED=1 uv run marimo run src/qg/apps/config_editor.py -- --no-review
+	QG_ALLOW_UNAUTHENTICATED=1 uv run qg-editor --no-pull --no-review
 
-# Run the marimo config editor in preview-only mode (validate + reload, no save/review)
-editor-preview: _check-not-fgcz
-	QG_ALLOW_UNAUTHENTICATED=1 uv run marimo run src/qg/apps/config_editor.py -- --preview-only
+# Run the config editor in preview-only mode (validate + reload, no save/review)
+editor-preview:
+	uv run --no-group portal qg-editor --preview-only
 
 # Run the queue app with git pull (production)
 app-review:

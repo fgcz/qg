@@ -6,16 +6,16 @@ from pathlib import Path
 
 from loguru import logger
 
-#: stdlib loggers uvicorn/marimo give their own handlers with propagate=False,
+#: Uvicorn sets its own handlers with propagate=False,
 #: so a root-level intercept alone misses them. Access logs (uvicorn.access)
-#: are deliberately NOT bridged — they are high-volume under marimo and stay on
+#: stay on
 #: stdout (docker logs), out of the 30-day file sink.
-_BRIDGED_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.asgi", "marimo")
+_BRIDGED_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.asgi")
 
 
 class InterceptHandler(logging.Handler):
     """Forward stdlib ``logging`` records into loguru (standard recipe), so
-    uvicorn / marimo / starlette / fastapi lines reach loguru's sinks —
+    Uvicorn, Starlette, and FastAPI lines reach loguru's sinks —
     including the ~/.qg/logs file — instead of only stdout/stderr."""
 
     def emit(self, record: logging.LogRecord) -> None:
@@ -36,11 +36,8 @@ def configure_logging() -> None:
     """Configure loguru sinks for GUI apps.
 
     - Daily-rotated file at ~/.qg/logs/qg_YYYY-MM-DD.log with full
-      diagnostic info (variable dumps + extended traceback) for debugging.
-    - Stderr stays quiet: INFO+ messages only, with terse tracebacks (no
-      variable dumps) so the marimo CLI does not get flooded when a cell
-      raises a user-recoverable error. The full detail is still in the log
-      file.
+      tracebacks without variable dumps.
+    - Stderr prints INFO or higher, with shorter tracebacks.
     """
     log_dir = Path.home() / ".qg" / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -59,10 +56,10 @@ def configure_logging() -> None:
         retention="30 days",
         level="INFO",
         backtrace=True,
-        diagnose=True,
+        diagnose=False,
     )
 
-    # Route stdlib logging (uvicorn.error, marimo, starlette, fastapi) into
+    # Route stdlib logging (uvicorn.error, starlette, fastapi) into
     # loguru so those records land in the file sink too, not just stderr.
     # uvicorn.access is intentionally excluded (see _BRIDGED_LOGGERS).
     intercept = InterceptHandler()

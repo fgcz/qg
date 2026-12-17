@@ -35,20 +35,15 @@ uv sync --no-group portal      # for development in this repo, B-Fabric-free
 
 Requires Python 3.13 or newer.
 
-This installs the local app plus the `qg`, `qg-assign-positions`, and `qg-validate`
-CLIs. The core install has no
-`bfabric`, `fastapi`, `starlette`, or `python-gitlab` dependency — `import qg`, the
-local app, and the CLIs all work without them. For the FGCZ B-Fabric portal,
-install the `ms-qg[bfabric]` extra — see the [B-Fabric guide](docs/bfabric.md).
+This installs the local browser app and the `qg`, `qg-assign-positions`, and `qg-validate` CLIs. FastAPI serves the bundled app. Install the `ms-qg[bfabric]` extra for the FGCZ portal and authenticated configuration editor. See the [B-Fabric guide](docs/bfabric.md).
 
 ## Quick Start
 
 ### Local app — no B-Fabric
 
 ```bash
-make app-local
-# or: qg-app-local
-# or: uv run marimo run src/qg/apps/queue_app_local.py
+qg-app-local                    # installed wheel
+make app-local                  # source checkout
 ```
 
 Upload a sample table — ready-made examples (vial/plate, single- and

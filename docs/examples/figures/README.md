@@ -33,13 +33,15 @@ Supporting Information.
 | Script | Output | Notes |
 |--------|--------|-------|
 | `shot_viz.py` | `fig_lipidomics_queue.png`, `qg_gui_41786_visualizations_*.png` | **Self-contained** — spawns the local app itself. The SI "worked lipidomics queue" figure is the GUI's own *Acquisition Timeline* (QC-by-type colours + pos/neg polarity track), captured by loading the bundled `lipidomics_standard.json` in reproduce mode, so the figure and the live app cannot drift. |
-| `shot_local_tabs.py`, `shot_editor.py` | `qg_gui_41786_*.png`, `editor_*.png` | Expect a **running** app launched with `QG_ALLOW_UNAUTHENTICATED=1`; use the bundled multi-container example (container `41786`). |
+| `shot_local_tabs.py`, `shot_editor.py` | `qg_gui_41786_*.png`, `editor_*.png` | Use a running local app or editor preview. The queue screenshots use the bundled multi-container example. |
 
 ```bash
 # Self-contained (no app needed):
 uv run --group dev python docs/examples/figures/shot_viz.py
 
 # Others: launch the app first, then run a shot script:
-QG_ALLOW_UNAUTHENTICATED=1 uv run marimo run src/qg/apps/queue_app_local.py &
+uv run qg-app-local --no-browser --port 2721 &
 uv run --group dev python docs/examples/figures/shot_local_tabs.py
+uv run qg-editor --preview-only --no-browser --port 2720 &
+uv run --group dev python docs/examples/figures/shot_editor.py
 ```

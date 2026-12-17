@@ -7,7 +7,7 @@ filtering/validation only).
 > **Access rule:** application code never reads these files directly. All access
 > goes through `QGConfiguration`, returned by
 > `qg.config_models.loader.qg_configuration()`. Only `config_models/loader.py`
-> (read) and `apps/config_editor.py` (edit) touch the files.
+> (read) and `qg.web.editor` (edit) touch the files.
 
 ## Directory Structure
 

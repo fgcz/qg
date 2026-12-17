@@ -1,10 +1,7 @@
-"""Framework-neutral config-editor core shared by the marimo and Dash editors.
+"""Framework-neutral config-editor logic.
 
-Owns the editor substance that both GUI surfaces need: table/TOML section
-contracts, ``compact_toml``, TOML (de)serialization, reconstruction of a validated
-``QGConfiguration`` from browser/table payloads, and methods-store handling. This
-module must stay free of marimo, dash, B-Fabric, and GitLab imports so it can be
-used by the core-installable local Dash editor and unit-tested without a GUI.
+Defines editable table and TOML sections, reconstructs a validated
+``QGConfiguration`` from editor payloads, and preserves header comments when saving.
 """
 
 from __future__ import annotations
@@ -75,7 +72,7 @@ METHOD_COLUMNS = ["sample_type", "polarity", "method_name", "method_path"]
 
 @dataclass(slots=True, frozen=True)
 class EditorState:
-    """JSON-serializable initial state for the Dash editor."""
+    """JSON-serializable initial state for an editor."""
 
     tables: TableStore
     table_columns: dict[str, list[str]]
@@ -163,9 +160,8 @@ def build_config_from_payload(
     """Reconstruct a validated config from editor table/TOML payloads.
 
     ``preserve_comments`` re-attaches each TOML section's header comments to the
-    rebuilt config. The validate-only (local Dash) path leaves it ``False``; the
-    save and Git-review paths (marimo editor, full Dash editor) pass ``True`` so
-    ``QGConfiguration.write_all`` / ``serialize_all`` round-trip the comments.
+    rebuilt config so ``QGConfiguration.write_all`` and ``serialize_all`` can
+    round-trip comments.
     """
     toml_configs = {
         name: _parse_toml_config(toml[name], config_cls, preserve_comments=preserve_comments)
@@ -211,10 +207,9 @@ def config_from_dataframes(
     *,
     preserve_comments: bool = False,
 ) -> QGConfiguration:
-    """Reconstruct a config when table payloads are ``pl.DataFrame`` (marimo editor).
+    """Reconstruct a config when table payloads are ``pl.DataFrame``.
 
-    Adapter over :func:`build_config_from_payload` for the marimo data-editor, whose
-    values are DataFrames rather than the row-dicts the Dash grids produce.
+    Adapter over :func:`build_config_from_payload` for callers whose table values are DataFrames rather than the row-dicts the Dash grids produce.
     """
     row_tables = {name: df.to_dicts() for name, df in tables.items()}
     return build_config_from_payload(row_tables, toml, methods, preserve_comments=preserve_comments)
@@ -245,9 +240,7 @@ def _parse_toml_config(text: str, config_cls: type, *, preserve_comments: bool =
 def methods_store_from_config(methods: MethodsConfig) -> MethodStore:
     """Row-dict store of every methods table, keyed ``tech_area/instrument``.
 
-    The marimo editor edits one methods table at a time; it starts from this
-    full store (so unedited tables round-trip unchanged) and overlays the single
-    active table before reconstruction.
+    The full store preserves tables across edits and validation.
     """
     return {
         method_key(tech_area, instrument): _records(methods_for_instrument.to_table())

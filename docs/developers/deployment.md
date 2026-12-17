@@ -40,7 +40,9 @@ Nothing in the portal consumes that archive any more — it predates the ghcr re
 The image is built with `uv sync`, which installs the `qg[bfabric]` portal extra
 via the `portal` dependency-group (`[tool.uv] default-groups`) — required for the
 B-Fabric auth, LIMS loading, and workunit-upload features. The standalone local
-app (`queue_app_local.py`) is not part of this deployment and needs no extra.
+app (`qg-app-local`) runs independently and needs no extra. The image bundles the Lit frontend at build time. Uvicorn serves the application and its static assets.
+
+For an additional portal deployment, set `QG_MOUNT_PATH` on each service to its public URL prefix without a trailing slash. Use the same prefix for Uvicorn's `--root-path` and strip it in Caddy. The application uses `QG_MOUNT_PATH` to scope the B-Fabric session cookie. The default prefixes are `/queue-gen` for the queue and `/queue-gen-editor` for the editor.
 
 ### Config editor secrets
 

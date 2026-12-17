@@ -24,3 +24,6 @@ plans/
 
 # actual data
 bfabric_cache
+
+web/node_modules/
+!web/index.html

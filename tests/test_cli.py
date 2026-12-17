@@ -148,19 +148,22 @@ def test_generate_queues_cli_unknown_instrument(config, tmp_path):
     assert result.returncode != 0
 
 
-def test_app_local_launcher_invokes_marimo(mocker):
-    """qg-app-local launches the local notebook via `marimo run` (no B-Fabric)."""
+def test_app_local_launcher_serves_fastapi(mocker):
+    from fastapi.testclient import TestClient
+
     from qg.apps import launcher_local
 
-    run = mocker.patch.object(launcher_local.subprocess, "run")
-    launcher_local.launch_local_app()
+    mocker.patch("sys.argv", ["qg-app-local", "--no-browser", "--port", "0"])
+    run = mocker.patch.object(launcher_local._BrowserServer, "run", autospec=True)
+    with pytest.raises(SystemExit, match="0"):
+        launcher_local.launch_local_app()
 
     run.assert_called_once()
-    cmd = run.call_args.args[0]
-    assert "marimo" in cmd and "run" in cmd
-    notebook = Path(cmd[-1])
-    assert notebook.name == "queue_app_local.py"
-    assert notebook.exists()
+    server = run.call_args.args[0]
+    api = TestClient(server.config.app)
+    assert api.get("/api/bootstrap").json()["mode"] == "local"
+    assert server.config.host == "127.0.0.1"
+    assert server.config.port > 0
 
 
 @pytest.mark.bfabric

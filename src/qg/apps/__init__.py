@@ -1,1 +1,1 @@
-"""Marimo applications for queue generation system."""
+"""Framework-neutral application logic and launch entry points."""

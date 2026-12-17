@@ -33,6 +33,14 @@ def _verify_wheel(wheel: Path) -> None:
         _require_members(names, "qg/examples/params/*.json", "bundled parameter examples")
         _require_members(names, "qg/qg_configs/core/formatting/instruments.csv", "bundled default configs")
 
+        _require_members(names, "qg/web/static/index.html", "frontend entry page")
+        _require_members(names, "qg/web/static/assets/*.js", "frontend JavaScript")
+        _require_members(names, "qg/web/static/assets/*.css", "frontend stylesheet")
+        metadata = next(name for name in names if name.endswith(".dist-info/METADATA"))
+        requirements = archive.read(metadata).decode().lower().splitlines()
+        if any(line.startswith("requires-dist: marimo") for line in requirements):
+            raise RuntimeError("The qg wheel must start without Marimo.")
+
         entry_point_files = [name for name in names if name.endswith(".dist-info/entry_points.txt")]
         if len(entry_point_files) != 1:
             raise RuntimeError(f"Expected one entry_points.txt, found {entry_point_files}")

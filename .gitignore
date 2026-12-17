@@ -43,3 +43,8 @@ docs/*docx
 # Editor
 .vscode/
 .DS_Store
+
+# Browser client
+/web/node_modules/
+!/web/index.html
+!/src/qg/web/static/index.html

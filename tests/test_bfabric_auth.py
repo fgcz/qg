@@ -10,18 +10,27 @@ again.
 """
 
 import asyncio
+import json
+from http.cookies import SimpleCookie
+from pathlib import Path
+from runpy import run_module
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from fastapi.testclient import TestClient
+from starlette.requests import Request
 
 pytest.importorskip("bfabric_asgi_auth")  # core install (no qg[bfabric]) skips this module
 
+from bfabric.rest.token_data import TokenData  # noqa: E402
 from bfabric_asgi_auth.session_data import SessionData  # noqa: E402
+from bfabric_asgi_auth.token_validation.strategy import TokenValidationSuccess  # noqa: E402
 from bfabric_asgi_auth.user import BfabricUser  # noqa: E402
 
 from qg.apps._bfabric_auth import _InjectMetaMiddleware  # noqa: E402
 from qg.bfabric_utils import AppSession, SessionError, resolve_app_session  # noqa: E402
+from tests.gui._fake_bfabric import build_test_session  # noqa: E402
 
 pytestmark = pytest.mark.bfabric
 
@@ -112,7 +121,7 @@ def test_resolve_app_session_rebuilds_user_from_meta(monkeypatch: pytest.MonkeyP
         lambda *_a, **_k: MagicMock(name="uploader"),
     )
 
-    request = SimpleNamespace(meta=meta)
+    request = Request({"type": "http", "meta": meta})
     session = resolve_app_session(request, allow_unauthenticated=False)
 
     assert isinstance(session, AppSession)
@@ -130,3 +139,66 @@ def test_resolve_app_session_raises_when_meta_missing_session() -> None:
     request = SimpleNamespace(meta={"app_config": MagicMock()})
     with pytest.raises(SessionError):
         resolve_app_session(request, allow_unauthenticated=False)
+
+
+@pytest.mark.parametrize(
+    ("entrypoint", "prefix", "employee", "status"),
+    [
+        ("bfabric_app", "/queue-gen-v2", True, 200),
+        ("bfabric_app", "/queue-gen-v2", False, 200),
+        ("bfabric_app_editor", "/queue-gen-v2-editor", True, 200),
+        ("bfabric_app_editor", "/queue-gen-v2-editor", False, 403),
+    ],
+)
+def test_bfabric_launch_at_portal_prefix(monkeypatch, entrypoint, prefix, employee, status):
+    fixtures = Path(__file__).parent / "gui" / "fixtures" / "bfabric"
+    session = build_test_session(fixtures, is_employee=employee, entity_id=37180)
+    authenticated = TokenValidationSuccess(
+        token_data=TokenData(
+            job_id=999,
+            application_id=401,
+            entity_class="Order",
+            entity_id=37180,
+            user="alice",
+            user_ws_password="x" * 32,
+            token_expires="2099-01-01T00:00:00Z",
+            web_service_user=True,
+            caller=_SESSION_KWARGS["bfabric_instance"],
+            environment="test",
+        )
+    )
+
+    async def validate(token):
+        assert token.get_secret_value() == "synthetic-launch"
+        return authenticated
+
+    monkeypatch.setenv("QG_MOUNT_PATH", prefix)
+    monkeypatch.setenv("VALIDATION_BFABRIC_INSTANCE", _SESSION_KWARGS["bfabric_instance"])
+    monkeypatch.setenv("SUPPORTED_BFABRIC_INSTANCES", json.dumps([_SESSION_KWARGS["bfabric_instance"]]))
+    monkeypatch.setenv("FEEDER_USER_CREDENTIALS", "{}")
+    monkeypatch.setattr("qg.apps._bfabric_auth.create_bfabric_validator", lambda **_: validate)
+    monkeypatch.setattr(BfabricUser, "get_bfabric_client", lambda _: session.client)
+    monkeypatch.setattr("qg.bfabric_utils.make_feeder_client", lambda *_: session.client)
+    monkeypatch.setattr("qg.bfabric_utils._check_is_employee", lambda *_: employee)
+    monkeypatch.setattr("qg.bfabric_utils.make_feeder_uploader", lambda *_: session.feeder_uploader)
+
+    app = run_module(f"qg.apps.{entrypoint}")["app"]
+    with TestClient(app, base_url=f"https://portal.test{prefix}/", root_path=prefix) as client:
+        assert client.get("api/bootstrap").status_code == 401
+        landing = client.get("landing", params={"token": "synthetic-launch"}, follow_redirects=False)
+        assert landing.status_code == 302
+        assert landing.headers["location"] == f"{prefix}/"
+        cookies = SimpleCookie(landing.headers["set-cookie"])
+        (cookie,) = cookies.values()
+        assert cookie["path"] == prefix
+        assert cookie["secure"]
+        assert client.get("").status_code == 200
+
+        bootstrap = client.get("api/bootstrap")
+        assert bootstrap.status_code == status, bootstrap.text
+        if entrypoint == "bfabric_app":
+            assert bootstrap.json()["launch_id"] == 37180
+            assert bootstrap.json()["employee"] is employee
+            assert client.get("api/orders").status_code == (200 if employee else 403)
+        elif employee:
+            assert bootstrap.json()["editor_mode"] == "review"
