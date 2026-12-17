@@ -5,7 +5,7 @@ import re
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.gui.queue_browser import choose, expect_plate_and_timeline, open_portal, vanquish
+from tests.gui.queue_browser import choose, expect_plate_and_timeline, open_portal, select_order, vanquish
 
 pytestmark = pytest.mark.bfabric
 
@@ -99,6 +99,23 @@ def test_too_many_plates_reports_the_generation_error(page: Page, portal_url: st
     expect(sample_tab).to_have_attribute("aria-current", "page")
     expect(page.get_by_role("button", name="Upload to B-Fabric")).to_have_count(0)
     expect(page.get_by_role("link", name="Download queue file")).to_have_count(0)
+
+
+def test_capacity_error_keeps_the_visualization_open(page: Page, portal_url: str):
+    open_portal(page, portal_url, 37180)
+    vanquish(page)
+    expect_plate_and_timeline(page)
+
+    select_order(page, 37200)
+    expect(page.get_by_role("alert").filter(has_text="Not enough trays")).to_be_visible()
+    visualizations = page.get_by_role("navigation", name="Views").get_by_role(
+        "button", name="Visualizations", exact=True
+    )
+    expect(visualizations).to_have_attribute("aria-current", "page")
+
+    page.get_by_role("checkbox", name="Select order 37200", exact=True).uncheck()
+    expect(page.locator('.chart[data-rendered="queue"]')).to_be_visible(timeout=15000)
+    expect(page.get_by_role("alert")).to_have_count(0)
 
 
 def test_qc_positions_show_visit_counts_after_generation(page: Page, portal_url: str):

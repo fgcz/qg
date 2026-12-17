@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import Page, expect
 
+from tests.gui.queue_browser import choose, expect_plate_and_timeline, open_portal, vanquish
+
 FIXTURES = Path(__file__).with_name("fixtures")
 
 
@@ -57,6 +59,36 @@ def test_replay_renders_both_plots_and_keeps_saved_parameters(page: Page, local_
     expect(page.get_by_text("Group ↔ queue position", exact=False)).to_be_visible()
     page.get_by_role("button", name="Parameters", exact=True).click()
     expect(page.get_by_text('"seed": 1883415883', exact=False)).to_be_visible()
+
+
+@pytest.mark.parametrize("app_fixture", ["local_url", pytest.param("portal_url", marks=pytest.mark.bfabric)])
+def test_randomization_preserves_the_active_visualization(page: Page, request: pytest.FixtureRequest, app_fixture: str):
+    app_url = request.getfixturevalue(app_fixture)
+    if app_fixture == "portal_url":
+        open_portal(page, app_url, 37180)
+    else:
+        page.goto(app_url)
+        choose(page, "Bundled sample tables", "plate_5x5")
+        choose(page, "Technology", "Proteomics")
+    vanquish(page)
+    expect_plate_and_timeline(page)
+    choose(page, "Color by", "QC cadence")
+    expect(page.locator('.chart[data-rendered="queue"]')).to_be_visible(timeout=15000)
+
+    with page.expect_response(
+        lambda response: response.url.endswith("/api/queue/runs") and response.request.method == "POST"
+    ) as regenerated:
+        choose(page, "Randomization", "random")
+
+    assert regenerated.value.ok
+    assert regenerated.value.json()["parameters"]["randomization"] == "random"
+    visualizations = page.get_by_role("navigation", name="Views").get_by_role(
+        "button", name="Visualizations", exact=True
+    )
+    expect(visualizations).to_have_attribute("aria-current", "page")
+    expect(page.get_by_role("combobox", name="View", exact=True)).to_have_value("Acquisition timeline")
+    expect(page.get_by_role("combobox", name="Color by", exact=True)).to_have_value("QC cadence")
+    expect(page.locator('.chart[data-rendered="queue"]')).to_be_visible(timeout=15000)
 
 
 @pytest.mark.bfabric

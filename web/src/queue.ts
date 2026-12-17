@@ -174,7 +174,9 @@ export class QueuePage extends PageElement {
     } catch (error) {
       if (revision !== this.runRevision) return
       this.runError = message(error)
-      if (this.data.mode === 'portal' && /Not enough (trays|positions)/i.test(this.runError)) this.tab = 'Edit samples'
+      if (this.tab !== 'Visualizations' && this.data.mode === 'portal' && /Not enough (trays|positions)/i.test(this.runError)) {
+        this.tab = 'Edit samples'
+      }
     } finally {
       if (revision === this.runRevision) {
         this.building = false
@@ -733,16 +735,14 @@ export class QueuePage extends PageElement {
         </qg-sample-table>
         ${alert(this.runError)}`
     }
-    if (this.building) return html`<p class="status" role="status">Generating the queue…</p>`
-    if (this.runError) return html`${alert(this.runError)}`
-    if (!this.run) {
-      const empty = this.data.mode === 'portal' ? 'Select an order and include at least one sample.'
-        : 'Upload a sample table, choose an example, or open a saved run.'
-      return html`<p class="status">${empty}</p>`
-    }
+    const empty = this.data.mode === 'portal' ? 'Select an order and include at least one sample.'
+      : 'Upload a sample table, choose an example, or open a saved run.'
+    const status = this.building ? html`<p class="status" role="status">Generating the queue…</p>`
+      : this.runError ? alert(this.runError) : html`<p class="status">${empty}</p>`
     if (this.tab === 'Visualizations') {
-      return html`<qg-chart .runId=${this.run.id}></qg-chart>`
+      return html`<qg-chart .runId=${this.run?.id ?? ''}></qg-chart>${this.run ? nothing : status}`
     }
+    if (!this.run) return html`${status}`
     if (this.tab === 'Parameters') return this.parameterView(this.run)
     return this.preview(this.run)
   }

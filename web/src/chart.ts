@@ -46,10 +46,14 @@ export class QueueChart extends PageElement {
     const color = plate ? (this.plateColor === 'Group' ? 'group' : 'type')
       : (this.timelineColor === 'QC cadence' ? 'qc' : 'group')
     this.error = ''
-    this.plotMessage = 'Loading chart…'
+    this.plotMessage = this.runId ? 'Loading chart…' : ''
     const canvas = this.querySelector<HTMLDivElement>('.chart')
     if (canvas) delete canvas.dataset.rendered
     this.score = null
+    if (!this.runId) {
+      if (canvas && this.plotly) this.plotly.purge(canvas)
+      return
+    }
     try {
       const chart = await get<Chart>(`api/queue/runs/${this.runId}/chart?kind=${plate ? 'plate' : 'timeline'}&color=${color}&cell=${this.cell}`)
       if (revision !== this.revision) return
@@ -87,11 +91,11 @@ export class QueueChart extends PageElement {
           @change=${(event: Event) => { this.cell = Number((event.currentTarget as HTMLInputElement).value); this.refresh() }}>
       </label>` : nothing}
     </div>
-    ${this.plotMessage ? html`<p class="muted" role="status">${this.plotMessage}</p>` : !this.error
+    ${this.plotMessage ? html`<p class="muted" role="status">${this.plotMessage}</p>` : this.runId && !this.error
       ? html`<p class="muted">Group ↔ ${plate ? 'plate' : 'queue'} position (η²) ·
         ${this.score === null ? 'N/A (no grouping variable)' : `${this.score.toFixed(2)} · 0 balanced, 1 separated`}</p>` : nothing}
     ${alert(this.error)}
-    <div class="chart" ?hidden=${Boolean(this.plotMessage || this.error)}></div>`
+    <div class="chart" ?hidden=${!this.runId || Boolean(this.plotMessage || this.error)}></div>`
   }
 }
 
