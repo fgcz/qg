@@ -100,6 +100,15 @@ export class EditorReferences {
     return data
   }
 
+  defaultPolarities (technology: string): string[] {
+    return values(entry(this.document('tech_area_defaults'), technology).default_polarities)
+  }
+
+  layoutGeometry (name: string): {rows: string[], columns: string[]} {
+    const layout = entry(this.document('plate_layouts'), name)
+    return {rows: values(layout.rows), columns: values(layout.cols)}
+  }
+
   technologies (): string[] {
     return column(this.draft.tables.samples, 'tech_area')
   }

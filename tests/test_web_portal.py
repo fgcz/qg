@@ -215,3 +215,26 @@ def test_editor_review_attributes_the_validated_diff_to_employee(sessions, monke
     assert author == sessions.client.auth.login
     assert description == draft["description"]
     assert edited["ui/tech_area_defaults.toml"] != original["ui/tech_area_defaults.toml"]
+
+
+def test_editor_validated_pattern_projection_matches_saved_and_fresh(tmp_path, sessions):
+    config_dir = tmp_path / "configs"
+    copytree(_DEFAULT_CONFIG_DIR, config_dir)
+    client = TestClient(editor_app(config_dir, mode="save", authenticate=False), headers=HEADERS)
+    draft = client.get("/api/bootstrap").json()
+    draft["toml"]["queue_patterns"] += """
+[Proteomics.ui_review_pattern]
+description = "UI review pattern"
+run_QC_after_n_samples = 2
+start = ["QC01"]
+middle = ["QC01"]
+end = ["QC01"]
+"""
+    validated = client.post("/api/editor/validate", json=draft)
+    assert validated.status_code == 200, validated.text
+    new = validated.json()["projection"]
+    assert any(combo["pattern_name"] == "ui_review_pattern" for combo in new["overview"])
+    assert len(new["overview"]) > len(draft["projection"]["overview"])
+    saved = client.post("/api/editor/save", json=draft)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["projection"] == new == client.get("/api/bootstrap").json()["projection"]

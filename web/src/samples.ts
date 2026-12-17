@@ -1,6 +1,6 @@
 import { html } from 'lit'
 import type { PropertyValues, TemplateResult } from 'lit'
-import type { CellComponent, ColumnDefinition } from 'tabulator-tables'
+import type { CellComponent, ColumnDefinition, Tabulator } from 'tabulator-tables'
 
 import type { Row } from './api.ts'
 import { checkboxColumn, gridColumn, gridKey } from './table.ts'
@@ -23,10 +23,12 @@ export class SampleTable extends PageElement {
   private editing = false
   private records: Row[] = []
   private byKey = new Map<string, Sample>()
+  private visibleKeys: string[] | null = null
   private columns: ColumnDefinition[] = []
 
-  protected override willUpdate (changed: PropertyValues<this>): void {
+  protected override willUpdate (changed: PropertyValues): void {
     if (!changed.size) return
+    if (changed.has('editing')) this.visibleKeys = null
     const fields = ['sample_name', ...Object.keys(this.rows[0]?.values ?? {}).filter(key => key !== 'sample_name')]
     this.byKey = new Map(this.rows.map(row => [row.key, row]))
     const included = checkboxColumn(
@@ -38,6 +40,11 @@ export class SampleTable extends PageElement {
         this.changed([sample], 'included')
       }
     )
+    if (this.columns.length && !changed.has('editing') && !changed.has('suffix') &&
+        this.columns.slice(1).map(column => column.field).join() === fields.join()) {
+      this.setRecords()
+      return
+    }
     this.columns = [
       this.editing ? { ...gridColumn('order'), editor: 'number', frozen: true } : included,
       ...fields.map(field => this.column(field))
@@ -84,6 +91,7 @@ export class SampleTable extends PageElement {
   }
 
   protected override render (): TemplateResult {
+    const filtered = this.visibleKeys?.map(key => this.byKey.get(key)).filter((row): row is Sample => !!row) ?? []
     return html`<div class="button-row sample-toolbar">
       <button aria-pressed=${!this.editing} @click=${() => { this.editing = false }}>Sample selection</button>
       <button aria-pressed=${this.editing} @click=${() => { this.editing = true }}>Sample editor</button>
@@ -96,12 +104,29 @@ export class SampleTable extends PageElement {
             this.changed(this.rows, 'included')
           }}>Include all samples
       </label>` : ''}
+      ${!this.editing && filtered.length && filtered.length < this.rows.length ? html`
+        <span class="muted">${filtered.length} filtered</span>
+        <button @click=${() => {
+          for (const row of filtered) row.included = true
+          this.changed(filtered, 'included')
+        }}>Include filtered samples</button>
+        <button @click=${() => {
+          for (const row of filtered) row.included = false
+          this.changed(filtered, 'included')
+        }}>Exclude filtered samples</button>` : ''}
       <span class="muted">${this.rows.filter(row => row.included).length} of ${this.rows.length} included</span>
       ${select('Append sample name suffix', this.suffix, this.suffixOptions, value => {
         this.dispatchEvent(new CustomEvent('sample-suffix-change', {detail: value}))
       })}
     </div>
     <qg-table .rows=${this.records} .columns=${this.columns} label=${this.editing ? 'Editable samples' : 'Sample selection'}
+      @grid-ready=${(event: CustomEvent<Tabulator>) => {
+        this.visibleKeys = event.detail.getRows('active').map(row => String(row.getIndex()))
+        this.requestUpdate()
+      }} @grid-filtered=${(event: CustomEvent<(number | string)[]>) => {
+        this.visibleKeys = event.detail.map(String)
+        this.requestUpdate()
+      }}
       @grid-edit=${(event: CustomEvent<CellComponent>) => this.edit(event.detail)}></qg-table>
     ${this.editing ? html`<p class="grid-help muted">Click a cell to edit. Change Order to move an injection.</p>` : ''}`
   }

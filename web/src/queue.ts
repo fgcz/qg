@@ -1,5 +1,8 @@
 import { html, nothing } from 'lit'
 import type { TemplateResult } from 'lit'
+import { keyed } from 'lit/directives/keyed.js'
+import { repeat } from 'lit/directives/repeat.js'
+import { live } from 'lit/directives/live.js'
 import { guard } from 'lit/directives/guard.js'
 
 import { download, get, getText, message, post, RequestError, upload, url } from './api.ts'
@@ -54,6 +57,22 @@ export class QueuePage extends PageElement {
   private runError = ''
   private downloadError = ''
   private parameters = ''
+  private parametersId = ''
+  private seed: number | undefined
+  private exportedPaths = new Map<string, string>()
+  private sourceCollapsed = false
+  private mobileSettingsOpen = false
+  private conversionCount = 0
+  private qcError = ''
+  private inspection: { field: string, value: string } | null = null
+  private pendingCombo: Combination | null = null
+  private viewEpoch = 0
+  private visited = new Set([tabs[0]])
+  private lastRun: Run | null = null
+  private lastOrders: number[] = []
+  private ordersError = ''
+  private sourceFailure: 'selection' | 'samples' | '' = ''
+  private expired = false
   private sourceError = ''
   private sourceLoading = false
   private building = false
@@ -65,6 +84,7 @@ export class QueuePage extends PageElement {
   private tab = tabs[0]
   private formatted = true
   private replaying = false
+  private localMode: 'samples' | 'saved' = 'samples'
   private replayName = ''
   private qcPositions: Row[] = []
 
@@ -141,9 +161,11 @@ export class QueuePage extends PageElement {
     this.run = null
     this.runError = ''
     this.downloadError = ''
-    this.parameters = ''
+    this.parametersId = ''
     this.building = false
     this.qcPositions = []
+    this.qcError = ''
+    this.inspection = null
     this.requestUpdate()
   }
 
@@ -195,7 +217,7 @@ export class QueuePage extends PageElement {
         combination: combo, rows, selection_id: this.orderSelection?.id ?? '',
         plates_as_vials: this.platesAsVials,
         date: this.date, user: this.user, queue_name: this.queueName, polarity: this.polarity,
-        method: this.method, randomization: this.randomization, inj_vol: this.injVol,
+        method: this.method, randomization: this.randomization, seed: this.seed, inj_vol: this.injVol,
         qc_frequency: this.qcFrequency, start_tray: this.startTray, start_position: this.startPosition,
         level_concentrations: Object.fromEntries(Object.entries(this.concentrations)
           .filter(([, entry]) => entry.value !== '').map(([level, entry]) => [level, entry.value + entry.unit]))
@@ -205,9 +227,7 @@ export class QueuePage extends PageElement {
     } catch (error) {
       if (revision !== this.runRevision) return
       this.runError = message(error)
-      if (this.tab !== 'Visualizations' && this.data.mode === 'portal' && /Not enough (trays|positions)/i.test(this.runError)) {
-        this.tab = 'Edit samples'
-      }
+
     } finally {
       if (revision === this.runRevision) {
         this.building = false
@@ -218,17 +238,31 @@ export class QueuePage extends PageElement {
 
   private setRun (run: Run, revision: number): void {
     this.run = run
+    this.lastRun = run
+    if (!this.replaying) this.seed = run.parameters.seed
     this.requestUpdate()
-    if (this.tab === 'Parameters') void this.loadParameters(run)
-    void get<Row[]>(`api/queue/runs/${run.id}/qc-positions`).then(rows => {
-      if (revision === this.runRevision) {
-        this.qcPositions = rows
-        this.requestUpdate()
-      }
-    }).catch(() => {
-      // QC positions are supplementary to a successful run.
-      if (revision === this.runRevision) this.requestUpdate()
-    })
+    if (this.visited.has('Parameters')) void this.loadParameters(run)
+    void this.loadQcPositions(run, revision)
+  }
+
+  private async loadQcPositions (run: Run, revision = this.runRevision): Promise<void> {
+    this.qcError = ''
+    this.requestUpdate()
+    try {
+      const rows = await get<Row[]>(`api/queue/runs/${run.id}/qc-positions`)
+      if (revision === this.runRevision) this.qcPositions = rows
+    } catch {
+      if (revision === this.runRevision) this.qcError = 'Could not load QC positions.'
+    }
+    this.requestUpdate()
+  }
+
+  private markExported (run: Run): void {
+    for (const row of run.raw) {
+      const path = display(row.data_path)
+      if (path) this.exportedPaths.set(path, run.id)
+    }
+    this.requestUpdate()
   }
 
   private async loadParameters (run: Run): Promise<void> {
@@ -236,7 +270,10 @@ export class QueuePage extends PageElement {
       const [json] = await Promise.all([
         getText(`api/queue/runs/${run.id}/parameters`), import('./parameters-json.ts')
       ])
-      if (this.run?.id === run.id) this.parameters = json
+      if (this.run?.id === run.id) {
+        this.parameters = json
+        this.parametersId = run.id
+      }
     } catch (error) {
       if (this.run?.id === run.id) this.downloadError = message(error)
     }
@@ -247,10 +284,30 @@ export class QueuePage extends PageElement {
     event.preventDefault()
     this.downloadError = ''
     this.requestUpdate()
-    void download(path, name).catch(error => {
+    const run = this.run
+    void download(path, name).then(() => {
+      if (!this.replaying && run && path.endsWith('/download')) this.markExported(run)
+    }).catch(error => {
       this.downloadError = message(error)
       this.requestUpdate()
     })
+  }
+
+  private resetDraftViews (): void {
+    this.seed = undefined
+    this.exportedPaths.clear()
+    this.sourceCollapsed = false
+    this.pendingCombo = null
+    this.lastRun = null
+    this.parameters = ''
+    this.viewEpoch++
+  }
+
+  private showTab (tab: string): void {
+    this.tab = tab
+    this.visited.add(tab)
+    if (tab === 'Parameters' && this.run && this.parametersId !== this.run.id) void this.loadParameters(this.run)
+    this.requestUpdate()
   }
 
   private reconcile (forceTechnologyDefaults = false): void {
@@ -319,6 +376,7 @@ export class QueuePage extends PageElement {
 
   private async loadLocalSamples (asVials = false): Promise<void> {
     const revision = ++this.sourceRevision
+    this.resetDraftViews()
     this.sourceError = ''
     this.incompletePlate = false
     this.sourceName = ''
@@ -359,7 +417,7 @@ export class QueuePage extends PageElement {
     }
     this.replayName = this.paramsFile?.name ??
       (this.data.mode === 'local' ? this.data.params_examples.find(item => item.id === this.paramsExample)?.filename : '') ?? ''
-    this.tab = 'Queue preview'
+    this.showTab('Queue preview')
     this.building = true
     this.requestUpdate()
     try {
@@ -377,13 +435,16 @@ export class QueuePage extends PageElement {
   }
 
   private async loadOrders (refresh: boolean): Promise<void> {
+    this.ordersError = ''
+    this.requestUpdate()
     try {
       const rows = refresh ? await post<Row[]>('api/orders/refresh', {}) : await get<Row[]>('api/orders')
       const launch = this.data.mode === 'portal' ? this.data.launch_order : null
       this.orders = launch && !rows.some(row => row['Container ID'] === launch['Container ID'])
         ? [launch, ...rows] : rows
     } catch (error) {
-      this.sourceError = message(error)
+      this.expired = error instanceof RequestError && [401, 403].includes(error.status)
+      this.ordersError = message(error)
     }
     this.requestUpdate()
   }
@@ -392,6 +453,14 @@ export class QueuePage extends PageElement {
     const revision = ++this.sourceRevision
     this.samplesRevision++
     this.sourceError = ''
+    this.sourceFailure = ''
+    this.expired = false
+    if (!this.selectedOrders.some(id => this.lastOrders.includes(id))) {
+      this.resetDraftViews()
+      this.portalDraft = new PortalSampleDraft()
+      this.excludedGenerations.clear()
+    }
+    this.lastOrders = [...this.selectedOrders]
     this.placement = null
     this.samples = []
     this.orderSelection = null
@@ -427,6 +496,8 @@ export class QueuePage extends PageElement {
     } catch (error) {
       if (revision === this.sourceRevision) {
         this.sourceLoading = false
+        this.sourceFailure = 'selection'
+        this.expired = error instanceof RequestError && [401, 403].includes(error.status)
         this.sourceError = message(error)
       }
     }
@@ -449,22 +520,30 @@ export class QueuePage extends PageElement {
   private async loadOrderSamples (): Promise<void> {
     const revision = ++this.samplesRevision
     this.sourceError = ''
+    this.sourceFailure = ''
+    this.expired = false
     this.sourceLoading = true
     this.samples = []
     this.schedule()
     try {
-      const data = await post<{ rows: Row[], placement: Placement, plate_origins: Row[] }>('api/orders/samples', {
+      const data = await post<{ rows: Row[], placement: Placement, plate_origins: Row[], vials_after_conversion: number }>('api/orders/samples', {
         selection_id: this.orderSelection?.id, queue_type: this.selection.queue_type,
         generations: this.generations, plate_ids: this.plates, plates_as_vials: this.platesAsVials
       })
       if (revision === this.samplesRevision) {
+        this.conversionCount = data.vials_after_conversion
         this.placement = data.placement
         this.portalDraft.load(data.rows, data.plate_origins)
         this.samples = this.portalDraft.rows
         this.schedule()
       }
     } catch (error) {
-      if (revision === this.samplesRevision) this.sourceError = message(error)
+      if (revision === this.samplesRevision) {
+        this.sourceFailure = 'samples'
+        this.expired = error instanceof RequestError && [401, 403].includes(error.status)
+        this.sourceError = message(error)
+        if (error instanceof RequestError && error.status === 404) this.sourceFailure = 'selection'
+      }
     } finally {
       if (revision === this.samplesRevision) {
         this.sourceLoading = false
@@ -482,6 +561,7 @@ export class QueuePage extends PageElement {
     try {
       const receipt = await post<UploadReceipt>(`api/queue/runs/${run.id}/upload`, { container_id: Number(target) })
       this.uploaded = [...this.uploaded, {...receipt, target, runId: run.id, filename: run.filename}]
+      this.markExported(run)
     } catch (error) {
       this.uploadError = `Order ${target} · ${message(error)}`
     } finally {
@@ -493,7 +573,6 @@ export class QueuePage extends PageElement {
   private sidebar (): TemplateResult {
     if (this.replaying) return html`<aside class="settings panel">
       <h2>Reproducing a saved run</h2>
-      <p>${this.replayName}</p>
       ${this.run ? html`<dl class="facts">
         ${(['tech_area', 'instrument', 'sampler', 'plate_layout', 'queue_pattern', 'qc_layout_name', 'randomization', 'seed'] as const).map(key =>
           html`<div><dt>${key.replaceAll('_', ' ')}</dt><dd>${display(this.run?.parameters[key])}</dd></div>`)}
@@ -530,6 +609,19 @@ export class QueuePage extends PageElement {
       </fieldset>
       <div class="settings-grid">
         ${select('Randomization', this.randomization, ['no', 'random', 'blocked', 'blocked_uniform'], change(value => { this.randomization = value }))}
+        <div class="seed-control">
+          <span class="muted">Seed · ${this.seed ?? 'Pending generation'}</span>
+          <button ?disabled=${!this.samples.some(row => row.included)} @click=${() => {
+            const previous = this.seed
+            do { this.seed = crypto.getRandomValues(new Uint32Array(1))[0] } while (this.seed === previous)
+            this.schedule()
+          }}>Reshuffle</button>
+        </div>
+        ${this.randomization.startsWith('blocked') ? html`<small class="muted">
+          Uses the Group column within each container.
+          ${this.samples.some(sample => sample.included && !display(sample.values.grouping_var).trim())
+            ? 'Some included samples have no group.' : ''}
+        </small>` : nothing}
         ${textField('Date', this.date, change(value => { this.date = value }), {type: 'date'})}
         ${textField('User', this.user, change(value => { this.user = value }), {disabled: this.data.mode === 'portal' && !this.data.employee})}
         ${textField('Queue name', this.queueName, change(value => { this.queueName = value }), {placeholder: 'Automatic (seed)'})}
@@ -557,7 +649,19 @@ export class QueuePage extends PageElement {
           ${select(`Unit for level ${level}`, concentration.unit, units, change(unit => { concentration.unit = unit }))}
         </div>`)}
       </fieldset>` : nothing}
-      ${positionRows.length ? html`<details><summary>QC positions</summary><qg-table .rows=${positionRows}></qg-table></details>` : nothing}
+      ${this.run?.raw.some(row => {
+        const exported = this.exportedPaths.get(display(row.data_path))
+        return exported && exported !== this.run?.id
+      }) ? html`<p class="notice">This queue reuses a previously exported data path. Change the queue name before exporting if it is a new acquisition.</p>` : nothing}
+      ${positionRows.length || this.qcError ? html`<details ?open=${!!this.qcError}><summary>QC positions</summary>
+        ${this.qcError ? html`${alert(this.qcError)}<button @click=${() => {
+          if (this.run) void this.loadQcPositions(this.run)
+        }}>Retry QC positions</button>` : nothing}
+        ${positionRows.length ? html`<qg-table .rows=${positionRows}
+          .columns=${guard([Object.keys(positionRows[0]).join()], () =>
+            Object.keys(positionRows[0]).map(field => ({...gridColumn(field), frozen: field === 'visits'})))}
+          label="QC positions"></qg-table>` : nothing}
+      </details>` : nothing}
       ${alert(this.optionError)}
     </aside>`
   }
@@ -566,51 +670,81 @@ export class QueuePage extends PageElement {
     label: string, entries: Example[], id: string, set: (value: string) => void
   ): TemplateResult {
     return html`<label class="control">${label}<select @change=${(event: Event) => set((event.currentTarget as HTMLSelectElement).value)}>
-      <option value="">Choose an example</option>
-      ${entries.map(entry => html`<option value=${entry.id} ?selected=${entry.id === id}>${entry.label}</option>`)}
+      <option value="" .selected=${live(!id)}>Choose an example</option>
+      ${entries.map(entry => html`<option value=${entry.id} .selected=${live(entry.id === id)}>${entry.label}</option>`)}
     </select></label>`
+  }
+
+  private switchLocalMode (mode: 'samples' | 'saved'): void {
+    if (mode === this.localMode) return
+    this.localMode = mode
+    if (mode === 'samples') {
+      this.paramsFile = undefined
+      this.paramsExample = ''
+      void this.loadReplay()
+    } else {
+      this.replaying = true
+      this.invalidate()
+      this.showTab('Queue preview')
+    }
+    this.requestUpdate()
   }
 
   private localSource (data: LocalBootstrap): TemplateResult {
     const example = data.sample_examples.find(entry => entry.id === this.sampleExample)
-    return html`<div class="source-grid">
-      <div><h3>Start from a sample table</h3>
-        <label class="control">Upload CSV or XLSX
-          <input type="file" accept=".csv,.xlsx,.xls" @change=${(event: Event) => { this.sampleFile = selectedFile(event); void this.loadLocalSamples() }}>
-        </label>
-        ${this.sampleFile ? html`<button @click=${(event: Event) => {
-          const input = (event.currentTarget as HTMLElement).previousElementSibling?.querySelector('input')
-          if (input) input.value = ''
-          this.sampleFile = undefined
-          void this.loadLocalSamples()
-        }}>Clear upload</button>` : nothing}
-        ${this.incompletePlate && this.sampleFile
-          ? html`${alert(this.sourceError)}
-            <button @click=${() => { void this.loadLocalSamples(true) }}>Use as vials</button>` : nothing}
-        ${this.examples('Bundled sample tables', data.sample_examples, this.sampleExample, value => {
-          this.sampleExample = value; void this.loadLocalSamples()
-        })}
-        ${example ? html`<p class="muted">${example.description}</p>
-          <p class="muted">${Object.values(example.recommended_settings ?? {}).join(' · ')}</p>
-          <a href=${url(`api/samples/examples/${example.id}?download=true`)}>Download example table</a>` : nothing}
-        ${this.sourceName ? html`<p class="source-name">${this.sourceName} · ${this.samples.length} samples</p>` : nothing}
-      </div>
-      <div><h3>Reproduce a saved queue</h3>
-        <label class="control">Upload Parameters JSON
-          <input type="file" accept=".json" @change=${(event: Event) => { this.paramsFile = selectedFile(event); void this.loadReplay() }}>
-        </label>
-        ${this.paramsFile ? html`<button @click=${(event: Event) => {
-          const input = (event.currentTarget as HTMLElement).previousElementSibling?.querySelector('input')
-          if (input) input.value = ''
-          this.paramsFile = undefined
-          void this.loadReplay()
-        }}>Clear saved run upload</button>` : nothing}
-        ${this.examples('Bundled saved runs', data.params_examples, this.paramsExample, value => {
-          this.paramsExample = value; void this.loadReplay()
-        })}
-        ${this.replaying ? html`<p class="source-name">Replaying ${this.replayName}</p>` : nothing}
-      </div>
-    </div>`
+    const saved = this.localMode === 'saved'
+    return html`<div class="button-row source-modes">
+      <button aria-pressed=${!saved} @click=${() => this.switchLocalMode('samples')}>Sample table</button>
+      <button aria-pressed=${saved} @click=${() => this.switchLocalMode('saved')}>Saved run</button>
+    </div>
+    ${saved ? html`<label class="control">${this.paramsFile || this.paramsExample ? 'Replace saved run' : 'Upload Parameters JSON'}
+      <input type="file" accept=".json" @change=${(event: Event) => {
+        const file = selectedFile(event)
+        if (!file) return
+        this.paramsExample = ''
+        this.paramsFile = file
+        void this.loadReplay()
+      }}>
+    </label>
+    ${this.examples('Bundled saved runs', data.params_examples, this.paramsExample, value => {
+      this.paramsExample = value
+      this.paramsFile = undefined
+      const input = this.querySelector<HTMLInputElement>('.sources input[type="file"]')
+      if (input) input.value = ''
+      if (value) void this.loadReplay()
+      else { this.invalidate(); this.replayName = ''; this.requestUpdate() }
+    })}
+    ${this.replayName ? html`<p class="source-name">Replaying ${this.replayName}</p>` : nothing}
+    <button @click=${() => this.switchLocalMode('samples')}>Exit replay</button>`
+    : html`<label class="control">${this.sampleFile || this.sampleExample ? 'Replace sample table' : 'Upload CSV or XLSX'}
+      <input type="file" accept=".csv,.xlsx,.xls" @change=${(event: Event) => {
+        const file = selectedFile(event)
+        if (!file) return
+        this.sampleExample = ''
+        this.sampleFile = file
+        void this.loadLocalSamples()
+      }}>
+    </label>
+    ${this.incompletePlate && this.sampleFile
+      ? html`${alert(this.sourceError)}<button @click=${() => { void this.loadLocalSamples(true) }}>Use as vials</button>` : nothing}
+    ${this.examples('Bundled sample tables', data.sample_examples, this.sampleExample, value => {
+      this.sampleExample = value
+      this.sampleFile = undefined
+      const input = this.querySelector<HTMLInputElement>('.sources input[type="file"]')
+      if (input) input.value = ''
+      void this.loadLocalSamples()
+    })}
+    ${example ? html`<p class="muted">${example.description}</p>
+      <div class="button-row">
+        <a href=${url(`api/samples/examples/${example.id}?download=true`)}>Download example table</a>
+        <button @click=${() => {
+          this.requested = {...example.recommended_settings}
+          this.reconcile(true)
+        }}>Use recommended settings</button>
+      </div>` : nothing}
+    ${this.sourceName ? html`<p class="source-name">${this.sourceName} · ${this.samples.length} samples</p>`
+      : this.sampleFile ? html`<p class="source-name">${this.sampleFile.name}</p>` : nothing}`}
+    `
   }
 
   private orderGrid (data: PortalBootstrap): TemplateResult {
@@ -627,7 +761,8 @@ export class QueuePage extends PageElement {
         const id = Number(row['Container ID'])
         return { ...row, [gridKey]: id, [gridPinOrder]: positions.get(id) ?? null }
       })
-    return html`<qg-table label="Orders and projects" .rows=${rows}
+    rows.sort((a, b) => Number(a[gridPinOrder] ?? Infinity) - Number(b[gridPinOrder] ?? Infinity))
+    return html`<qg-table class="orders-grid" label="Orders and projects" .rows=${rows}
       .columns=${guard([this.orders], () => [
         checkboxColumn('Select', row => this.selectedOrders.includes(Number(row[gridKey])),
           row => `Select order ${row[gridKey]}`, (row, selected) => {
@@ -644,7 +779,7 @@ export class QueuePage extends PageElement {
       ])}
       .options=${{
         maxHeight: '38vh', placeholder: 'No matching orders in the cache.',
-        pinRows: true
+        frozenRows: row => typeof row.getData()[gridPinOrder] === 'number'
       } satisfies GridOptions}></qg-table>`
   }
 
@@ -655,6 +790,8 @@ export class QueuePage extends PageElement {
       ${this.selectedOrders.length ? html`<span>Selected · ${this.selectedOrders.join(', ')}</span>
         <button @click=${() => { this.selectedOrders = []; void this.loadOrderSelection() }}>Clear selection</button>` : nothing}
     </div>
+    ${this.ordersError ? html`${alert(this.expired ? 'Access expired. Reopen Queue Generator from B-Fabric.' : 'Could not load orders.')}
+      ${this.expired ? nothing : html`<button @click=${() => { void this.loadOrders(true) }}>Retry refreshing orders</button>`}` : nothing}
     ${guard([data, this.orders, this.selection.tech_area, this.orderFilter, this.selectedOrders], () => this.orderGrid(data))}`
   }
 
@@ -682,13 +819,15 @@ export class QueuePage extends PageElement {
               }
               void this.loadOrderSamples()
             }}>${group.label}</label>`)}</div></fieldset>` : nothing}
-        ${selection?.plates.length && this.selection.queue_type === 'Plate' ? html`<fieldset><legend>Plates (first order)</legend>
+        ${selection?.plates.length && this.selection.queue_type === 'Plate' ? html`<fieldset><legend>Plates · order ${this.selectedOrders[0]}</legend>
           <div class="check-row">${selection.plates.map(plate => html`<label>
             <input type="checkbox" .checked=${this.plates.includes(plate)} @change=${(event: Event) => {
               this.plates = (event.currentTarget as HTMLInputElement).checked ? [...this.plates, plate]
                 : this.plates.filter(value => value !== plate)
               void this.loadOrderSamples()
-            }}>${plate}</label>`)}</div><small>Leaving all plates unchecked includes every plate.</small></fieldset>` : nothing}
+            }}>${plate}</label>`)}</div>
+          <button ?disabled=${!this.plates.length} @click=${() => { this.plates = []; void this.loadOrderSamples() }}>All plates</button>
+        </fieldset>` : nothing}
       </div>
       ${this.modes.length > 1 ? html`<p class="notice">This selection contains injection-plate samples and storage-box or loose samples.</p>` : nothing}
       ${placement ? html`<p class="muted">${counts ? `${counts} · ` : ''}${placement.on_plate} on injection plates · ${placement.in_storage} in storage boxes ·
@@ -702,13 +841,35 @@ export class QueuePage extends PageElement {
   }
 
   private preview (run: Run): TemplateResult {
-    const rows = this.formatted ? run.formatted : run.raw
+    const rows = (this.formatted ? run.formatted : run.raw).map((row, index) => ({...row, [gridKey]: index + 1} as Row))
+    const fields = Object.keys(rows[0] ?? {}).filter(field => field !== gridKey)
+    const columns = guard([fields.join()], () => fields.map(field => {
+      const base = gridColumn(field)
+      if (field === 'run_number' || field === 'sample_name') return {...base, frozen: true}
+      if (/(path|method)/i.test(field)) return {...base, formatter: (cell: import('tabulator-tables').CellComponent) => {
+        const button = document.createElement('button')
+        const value = display(cell.getValue())
+        button.type = 'button'
+        button.className = 'full-value'
+        button.textContent = value
+        button.title = value
+        button.setAttribute('aria-label', `View full ${base.title}`)
+        button.disabled = !value
+        button.onclick = () => {
+          this.inspection = { field: base.title, value }
+          this.requestUpdate()
+          void this.updateComplete.then(() => this.querySelector<HTMLElement>('.full-value-panel')?.focus())
+        }
+        return button
+      }}
+      return base
+    }))
     const target = this.targetFor(run)
     const receipts = this.uploaded.filter(receipt => receipt.runId === run.id)
     const alreadyUploaded = receipts.some(receipt => receipt.target === target)
     return html`<div class="result-bar">
       <div class="button-row">
-        <p class="muted">${rows.length} injections · ${run.filename}</p>
+        <p class="muted">${run.filename}</p>
         <label class="check-row"><input type="checkbox" .checked=${this.formatted} @change=${(event: Event) => {
           this.formatted = (event.currentTarget as HTMLInputElement).checked
           this.requestUpdate()
@@ -730,7 +891,13 @@ export class QueuePage extends PageElement {
       </div>
     </div>
     ${receipts.map(receipt => this.receiptView(receipt, false))}
-    <qg-table .rows=${rows} label=${this.formatted ? 'Formatted queue' : 'Raw queue'}></qg-table>`
+    ${this.runStatistics(run, true)}
+    ${this.inspection ? html`<div class="full-value-panel notice" tabindex="-1">
+      <strong>${this.inspection.field}</strong><pre>${this.inspection.value}</pre>
+      <button @click=${() => { this.inspection = null; this.requestUpdate() }}>Close full value</button>
+    </div>` : nothing}
+    ${this.formatted ? nothing : html`<small class="muted">Injection number is the acquisition order. Sorting the preview leaves the export order unchanged.</small>`}
+    <qg-table .rows=${rows} .columns=${columns} label=${this.formatted ? 'Formatted queue' : 'Raw queue'}></qg-table>`
   }
 
   private receiptView (receipt: CompletedUpload, previous: boolean): TemplateResult {
@@ -739,38 +906,80 @@ export class QueuePage extends PageElement {
       ${receipt.url ? html`<a href=${receipt.url} target="_blank" rel="noopener">Open workunit</a>` : nothing}</p>`
   }
 
-  private combinations (): TemplateResult {
-    const rows = this.data.combinations.map(row => {
-      const {default_pattern: _default, ...values} = row
-      return {Match: matches(row, this.selection) ? '✓' : '', ...values}
-    }).sort((left, right) => right.Match.localeCompare(left.Match))
-    return html`<p class="muted">${rows.filter(row => row.Match).length} of ${rows.length} match the current settings.</p>
-      <qg-table .rows=${rows} label="Valid combinations"></qg-table>`
+  private compatible (combo: Combination): boolean {
+    return (!this.modes.length || this.modes.includes(combo.queue_type)) &&
+      (!this.platesAsVials || combo.queue_type === 'Vial')
   }
 
-  private parameterView (run: Run): TemplateResult {
-    const params = run.parameters
+  private combinations (): TemplateResult {
+    const rows = this.data.combinations.map((row, index) => {
+      const {default_pattern: _default, ...values} = row
+      return {Match: matches(row, this.selection) ? '✓' : '', ...values, [gridKey]: index}
+    }).sort((left, right) => right.Match.localeCompare(left.Match))
+    const combo = this.pendingCombo
+    const changes = combo ? combinationKeys.filter(key => this.selection[key] !== combo[key]) : []
+    const columns = guard([this.data.combinations], () => [
+      {
+        title: 'Apply', width: 82, headerSort: false, frozen: true,
+        formatter: (cell: import('tabulator-tables').CellComponent) => {
+          const row = this.data.combinations[Number(cell.getRow().getIndex())]
+          const button = document.createElement('button')
+          button.type = 'button'
+          button.className = 'grid-action'
+          button.textContent = 'Apply'
+          button.setAttribute('aria-label', `Apply ${row.tech_area} ${row.instrument} ${row.sampler} ${row.queue_type} ${row.plate_layout} ${row.qc_layout_name} ${row.pattern_name}`)
+          button.disabled = !this.compatible(row)
+          if (button.disabled) button.title = 'Incompatible with the loaded sample mode'
+          button.onclick = () => { this.pendingCombo = row; this.requestUpdate() }
+          return button
+        }
+      },
+      ...Object.keys(rows[0] ?? {}).filter(field => field !== gridKey).map(gridColumn)
+    ])
+    return html`<p class="muted">${rows.filter(row => row.Match).length} of ${rows.length} match the current settings.
+      Apply is available for combinations compatible with the loaded sample mode.</p>
+      ${combo ? html`<div class="notice">
+        <strong>Apply combination</strong>
+        ${changes.length ? html`<ul>${changes.map(key => html`<li>${choiceLabels[key]} · ${this.selection[key]} → ${combo[key]}</li>`)}</ul>`
+          : html`<p>These settings are already applied.</p>`}
+        <button ?disabled=${!changes.length || !this.compatible(combo)} @click=${() => {
+          const previousMode = this.selection.queue_type
+          this.requested = Object.fromEntries(combinationKeys.map(key => [key, combo[key]]))
+          this.pendingCombo = null
+          this.reconcile()
+          if (this.orderSelection && this.selection.queue_type !== previousMode) void this.loadOrderSamples()
+        }}>Apply settings</button>
+        <button @click=${() => { this.pendingCombo = null; this.requestUpdate() }}>Cancel</button>
+      </div>` : nothing}
+      <qg-table .rows=${rows} .columns=${columns} label="Valid combinations"></qg-table>`
+  }
+
+  private runStatistics (run: Run, compact = false): TemplateResult {
     const counts = new Map<string, number>()
+    const samples = new Set<string>()
     for (const row of run.raw) {
       const category = row.slot_kind === 'user' ? 'user' : display(row.sample_type)
+      if (row.slot_kind === 'user') samples.add(JSON.stringify([row.container_id, row.sample_id]))
       counts.set(category, (counts.get(category) ?? 0) + 1)
     }
     const sampleInjections = counts.get('user') ?? 0
-    // The generator emits one injection for each selected polarity per sample entry.
-    const samples = sampleInjections / Math.max(1, params.polarity.length)
     const qc = counts.get('QC') ?? 0
     const blanks = counts.get('Blank') ?? 0
     const standards = counts.get('Std Bracket') ?? 0
     const other = run.raw.length - sampleInjections - qc - blanks - standards
     const statistics = [
-      ['Total injections', run.raw.length],
-      ['Samples', samples],
-      ...(sampleInjections === samples ? [] : [['Sample injections', sampleInjections]]),
-      ['QC injections', qc],
-      ['Blank injections', blanks],
-      ['Standard injections', standards],
+      ['Total injections', run.raw.length], ['Samples', samples.size],
+      ...(sampleInjections === samples.size ? [] : [['Sample injections', sampleInjections]]),
+      ['QC injections', qc], ['Blank injections', blanks], ['Standard injections', standards],
       ...(other ? [['Other injections', other]] : [])
     ]
+    return html`<dl class=${compact ? 'compact-summary' : 'parameter-summary injection-summary'} aria-label="Queue statistics">
+      ${statistics.map(([label, value]) => html`<div><dt>${label}</dt><dd>${value.toLocaleString()}</dd></div>`)}
+    </dl>`
+  }
+
+  private parameterView (run: Run): TemplateResult {
+    const params = run.parameters
     const facts = [
       ['Queue name', params.queue_name],
       ['Technology', params.tech_area],
@@ -787,23 +996,27 @@ export class QueuePage extends PageElement {
       <a class="button primary" href=${url(path)}
         @click=${(event: Event) => this.download(event, path, run.params_name)}>Download Parameters JSON</a>
     </div>
-    <dl class="parameter-summary injection-summary" aria-label="Queue statistics">${statistics.map(([label, value]) =>
-      html`<div><dt>${label}</dt><dd>${value.toLocaleString()}</dd></div>`)}
-    </dl>
+    ${this.runStatistics(run)}
     <dl class="parameter-summary" aria-label="Run settings">${facts.map(([label, value]) =>
       html`<div><dt>${label}</dt><dd>${display(value)}</dd></div>`)}
     </dl>
-    ${this.parameters ? html`<qg-parameters-json .value=${this.parameters}></qg-parameters-json>` : nothing}`
+    ${this.parameters ? html`<div ?hidden=${this.parametersId !== run.id}>
+      <qg-parameters-json .value=${this.parameters}></qg-parameters-json>
+    </div>` : nothing}
+    ${this.run?.id === run.id && this.parametersId !== run.id && !this.downloadError
+      ? html`<p class="status" role="status">Loading Parameters JSON…</p>` : nothing}`
   }
 
-  private content (): TemplateResult {
-    if (this.tab === 'Valid combinations') return this.combinations()
-    if (this.tab === 'Edit samples' && !this.replaying) {
+  private content (tab: string): TemplateResult {
+    if (tab === 'Valid combinations') return this.combinations()
+    if (tab === 'Edit samples') {
       const suffixOptions = this.data.technology[this.selection.tech_area ?? '']?.suffixes ?? defaultSuffixes
       return html`${this.orderSelection?.modes.includes('Plate') ? html`<div class="result-bar">
           <label class="check-row"><input type="checkbox" .checked=${this.platesAsVials} @change=${(event: Event) => {
             this.setPlatesAsVials((event.currentTarget as HTMLInputElement).checked)
           }}>Run plate samples as vials</label>
+          ${this.placement ? html`<small class="muted">${this.samples.length} available · ${this.samples.filter(row => row.included).length} included
+            ${this.platesAsVials ? '' : ` · ${this.conversionCount} available in conversion mode`}</small>` : nothing}
         </div>` : nothing}
         ${this.platesAsVials && this.portalDraft.conflicts.length ? html`<fieldset>
           <legend>Samples registered in multiple wells</legend>
@@ -824,16 +1037,26 @@ export class QueuePage extends PageElement {
         </qg-sample-table>
         ${alert(this.runError)}`
     }
-    const empty = this.data.mode === 'portal' ? 'Select an order and include at least one sample.'
-      : 'Upload a sample table, choose an example, or open a saved run.'
-    const status = this.building ? html`<p class="status" role="status">Generating the queue…</p>`
-      : this.runError ? alert(this.runError) : html`<p class="status">${empty}</p>`
-    if (this.tab === 'Visualizations') {
-      return html`<qg-chart .runId=${this.run?.id ?? ''}></qg-chart>${this.run ? nothing : status}`
+    const empty = this.replaying ? 'Choose a saved run or upload Parameters JSON.'
+      : this.data.mode === 'portal' ? 'Select an order and include at least one sample.'
+        : 'Upload a sample table, choose an example, or open a saved run.'
+    const excluded = this.samples.length && !this.samples.some(row => row.included)
+    const status = this.building || this.sourceLoading ? html`<p class="status" role="status">${this.sourceLoading ? 'Loading samples…' : 'Generating the queue…'}</p>`
+      : this.runError ? html`${alert(this.runError)}
+        ${/Not enough (trays|positions)/i.test(this.runError) ? html`<button @click=${() => {
+          this.showTab('Edit samples')
+          this.querySelector<HTMLElement>('.sources')?.scrollIntoView({ block: 'start' })
+        }}>Choose fewer plates</button>` : nothing}`
+      : this.sourceError || this.ordersError ? nothing
+        : excluded ? html`<p class="status">0 of ${this.samples.length} included
+          <button @click=${() => this.showTab('Edit samples')}>Edit selection</button></p>`
+          : this.orderSelection ? nothing : html`<p class="status">${empty}</p>`
+    if (tab === 'Visualizations') {
+      return html`<qg-chart .rows=${this.run?.raw ?? []} .active=${tab === this.tab} .runId=${this.run?.id ?? ''}></qg-chart>${this.run ? nothing : status}`
     }
-    if (!this.run) return html`${status}`
-    if (this.tab === 'Parameters') return this.parameterView(this.run)
-    return this.preview(this.run)
+    const run = this.run ?? this.lastRun
+    return html`<div ?hidden=${!this.run}>${run ? tab === 'Parameters' ? this.parameterView(run) : this.preview(run) : nothing}</div>
+      ${this.run ? nothing : status}`
   }
 
   protected override render (): TemplateResult {
@@ -844,19 +1067,45 @@ export class QueuePage extends PageElement {
     </header>
     <main class="workspace">
       <section class="panel sources" aria-label="Sample input">
-          <h2>${data.mode === 'portal' ? 'Orders and samples' : 'Input'}</h2>
-          ${data.mode === 'portal' ? this.portalSource(data) : this.localSource(data)}
+          <div class="result-bar source-header">
+            ${this.sourceCollapsed ? html`<strong>${data.mode === 'portal'
+              ? `${this.selectedOrders.length} ${this.selectedOrders.length === 1 ? 'order' : 'orders'} · ${this.samples.filter(row => row.included).length} included`
+              : this.localMode === 'saved' ? this.replayName : `${this.sourceName} · ${this.samples.filter(row => row.included).length} included`}</strong>`
+              : html`<h2>${data.mode === 'portal' ? 'Orders and samples' : 'Input'}</h2>`}
+            <div class="button-row">
+              ${this.samples.length || (this.replaying && this.run) ? html`<button @click=${() => {
+                this.sourceCollapsed = !this.sourceCollapsed; this.requestUpdate()
+              }}>${this.sourceCollapsed ? data.mode === 'portal' ? 'Edit orders' : 'Edit input' : 'Collapse input'}</button>` : nothing}
+              <a href="#queue-results" @click=${(event: Event) => {
+                event.preventDefault()
+                const section = this.querySelector<HTMLElement>('#queue-results')
+                section?.focus({preventScroll: true})
+                section?.scrollIntoView({block: 'start'})
+              }}>Jump to results</a>
+            </div>
+          </div>
+          <div ?hidden=${this.sourceCollapsed}>${data.mode === 'portal' ? this.portalSource(data) : this.localSource(data)}</div>
           ${this.sourceLoading ? html`<p class="status" role="status">Loading samples…</p>` : nothing}
-          ${this.incompletePlate ? nothing : alert(this.sourceError)}
+          ${this.incompletePlate ? nothing : this.sourceFailure ? html`
+            ${alert(this.expired ? 'Access expired or was denied. Reopen Queue Generator from B-Fabric.'
+              : this.sourceFailure === 'samples' ? 'Could not load samples for the selected orders.' : 'Could not load the selected orders.')}
+            ${this.expired ? nothing : html`<button @click=${() => {
+              if (this.sourceFailure === 'samples') void this.loadOrderSamples()
+              else void this.loadOrderSelection()
+            }}>${this.sourceFailure === 'samples' ? 'Retry loading samples' : 'Retry selection'}</button>`}`
+            : alert(this.sourceError)}
       </section>
-      ${this.sidebar()}
-      <section class="panel output" aria-label="Queue results">
-          ${tabBar(availableTabs, this.tab, tab => {
-            this.tab = tab
-            if (tab === 'Parameters' && this.run && !this.parameters) void this.loadParameters(this.run)
-            this.requestUpdate()
-          })}
-          <div class="view">${this.content()}
+      <div class="settings-container ${this.mobileSettingsOpen ? 'settings-open' : ''}">
+        <button class="toggle-settings" aria-expanded=${this.mobileSettingsOpen} @click=${() => {
+          this.mobileSettingsOpen = !this.mobileSettingsOpen; this.requestUpdate()
+        }}>${this.mobileSettingsOpen ? 'Hide queue settings' : 'Show queue settings'}</button>
+        ${this.sidebar()}
+      </div>
+      <section id="queue-results" tabindex="-1" class="panel output" aria-label="Queue results">
+          ${tabBar(availableTabs, this.tab, tab => this.showTab(tab))}
+          <div class="view">
+            ${keyed(this.viewEpoch, repeat(tabs.filter(tab => this.visited.has(tab)), tab => tab,
+              tab => html`<div ?hidden=${tab !== this.tab}>${this.content(tab)}</div>`))}
             ${this.tab === 'Queue preview' ? this.uploaded.filter(receipt => receipt.runId !== this.run?.id)
               .map(receipt => this.receiptView(receipt, true)) : nothing}
             ${alert(this.uploadError)}

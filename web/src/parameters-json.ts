@@ -1,5 +1,5 @@
 import { json, jsonLanguage } from '@codemirror/lang-json'
-import { foldGutter, foldInside, foldKeymap, foldService, syntaxHighlighting } from '@codemirror/language'
+import { foldedRanges, foldEffect, foldGutter, foldInside, foldKeymap, foldService, syntaxHighlighting } from '@codemirror/language'
 import { EditorState } from '@codemirror/state'
 import { EditorView, keymap, lineNumbers } from '@codemirror/view'
 import { classHighlighter } from '@lezer/highlight'
@@ -13,6 +13,7 @@ class ParametersJson extends PageElement {
 
   value = ''
   private view: EditorView | undefined
+  private sections = new Map<string, {from: number, to: number}>()
 
   override connectedCallback (): void {
     super.connectedCallback()
@@ -27,12 +28,26 @@ class ParametersJson extends PageElement {
 
   protected override updated (): void {
     // Make top-level sections foldable even when they extend past the viewport parser's lookahead.
+    const view = this.view
+    if (view?.state.doc.toString() === this.value) return
+    const folded = new Set<string>()
+    if (view) {
+      const ranges = foldedRanges(view.state)
+      for (const [name, range] of this.sections) {
+        ranges.between(range.from, range.to, (from, to) => {
+          if (range.from === from && range.to === to) folded.add(name)
+        })
+      }
+    }
     const root = jsonLanguage.parser.parse(this.value).topNode.getChild('Object')
-    const sectionFolds = (root?.getChildren('Property') ?? []).flatMap(property => {
+    this.sections = new Map()
+    for (const property of root?.getChildren('Property') ?? []) {
+      const key = property.getChild('PropertyName')
       const block = property.getChild('Object') ?? property.getChild('Array')
       const range = block && foldInside(block)
-      return range ? [range] : []
-    })
+      if (key && range) this.sections.set(this.value.slice(key.from, key.to), range)
+    }
+    const sectionFolds = [...this.sections.values()]
     const state = EditorState.create({
       doc: this.value,
       extensions: [
@@ -49,7 +64,12 @@ class ParametersJson extends PageElement {
         EditorView.contentAttributes.of({ 'aria-label': 'Parameters JSON', tabindex: '0' })
       ]
     })
-    if (this.view) this.view.setState(state)
+    if (view) {
+      const top = view.scrollDOM.scrollTop
+      view.setState(state)
+      view.dispatch({effects: [...this.sections].filter(([name]) => folded.has(name)).map(([, range]) => foldEffect.of(range))})
+      view.scrollDOM.scrollTop = top
+    }
     else this.view = new EditorView({ state, parent: this.querySelector<HTMLElement>('.code-editor')! })
   }
 

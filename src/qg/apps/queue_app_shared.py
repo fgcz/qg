@@ -227,6 +227,7 @@ def build_queue_parameters(
     start_position: str | None,
     start_tray: str | None,
     level_concentrations: dict,
+    seed: int | None = None,
 ) -> tuple[QueueParameters | None, pydantic.ValidationError | None]:
     """Assemble ``QueueParameters`` from the sidebar control values.
 
@@ -265,6 +266,7 @@ def build_queue_parameters(
                 "queue_name": queue_name.strip(),
                 "method": method,
                 "randomization": randomization,
+                **({"seed": seed} if seed is not None else {}),
                 "inj_vol_override": inj_vol,
                 "qc_frequency_override": qc_freq,
                 "start_position": start_position if start_position is not None else "A1",

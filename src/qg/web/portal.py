@@ -175,12 +175,21 @@ def _order_routes(
         selected = selections.get(_owner(current, request), filters.selection_id)
         rows, placement = selected.samples(filters)
         origins = []
+        available = selected.selection.restricted_to_generations(filters.generations)
+        vials_after_conversion = (
+            rows.height
+            if filters.plates_as_vials
+            else available.with_plate_samples_as_vials().vial_samples().table.height
+        )
         if filters.plates_as_vials:
-            plate_rows = (
-                selected.selection.restricted_to_generations(filters.generations).plate_samples(plate_ids={}).table
-            )
+            plate_rows = available.plate_samples(plate_ids={}).table
             origins = plate_rows.select("container_id", "sample_id", "plate_id", "grid_position").to_dicts()
-        return {"rows": rows.to_dicts(), "placement": placement._asdict(), "plate_origins": origins}
+        return {
+            "rows": rows.to_dicts(),
+            "placement": placement._asdict(),
+            "plate_origins": origins,
+            "vials_after_conversion": vials_after_conversion,
+        }
 
     return router
 

@@ -222,3 +222,41 @@ qg-toml-editor { display: block; min-width: 0; }
   .source-grid > div + div { padding: .8rem 0 0; border-left: 0; border-top: 1px solid var(--line); }
   .session { font-size: .73rem; }
 }
+
+.source-modes { margin-bottom: .65rem; }
+.seed-control { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .55rem; }
+.orders-grid .tabulator .tabulator-header .tabulator-frozen-rows-holder {
+  display: block;
+  padding-top: 0;
+  max-height: max(34px, calc((38vh - 62px) * .4));
+  overflow-y: auto;
+  overflow-x: clip;
+}
+.orders-grid .tabulator .tabulator-header .tabulator-frozen-rows-holder:empty { display: none; }
+[hidden] { display: none !important; }
+.editor-issues { max-height: 30vh; overflow: auto; white-space: normal; }
+.editor-issues ul, .change-summary ul { margin-block: .35rem; }
+.editor-issues li { margin-block: .35rem; }
+.editor-issues li span { margin-inline-start: .45rem; }
+.issue-count { background: #faeeeb; color: #8b2f23; padding: .1rem .3rem; border-radius: .35rem; }
+.workspace .settings-container { grid-area: settings; min-width: 0; }
+.source-header { margin-bottom: 0; }
+.source-header h2 { margin: 0; }
+.toggle-settings { display: none; }
+.compact-summary { display: flex; flex-wrap: wrap; gap: .35rem 1rem; margin: .5rem 0; font-size: .8rem; color: var(--muted); }
+.compact-summary > div { display: flex; gap: .35rem; }
+.compact-summary dd { margin: 0; font-weight: 700; color: var(--ink); }
+button.full-value { display: block; font-weight: inherit; width: 100%; min-height: 0; padding: 0; border: none; background: transparent; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+.full-value-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+button.grid-action { min-height: 22px; padding: 0 .35rem; font-size: .75rem; }
+@media (max-width: 700px) {
+  .toggle-settings { display: inline-flex; }
+  .settings-container:not(.settings-open) > .settings { display: none; }
+  .settings-container > .settings { margin-top: .5rem; }
+}
+.qc-preview { margin-top: .5rem; }
+.qc-mini-plate { display: grid; gap: .2rem; max-width: 24rem; width: 100%; }
+.qc-mini-plate > span { border-radius: 50%; aspect-ratio: 1; max-width: 20px; background: #eaf3f8; border: 1px solid #b8ccce; }
+.qc-mini-plate > .selected-well { background: #168066; border-color: #0c5f4b; }
+.format-example code { display: block; overflow-wrap: anywhere; }
+.combination-links { margin: .6rem 0; }

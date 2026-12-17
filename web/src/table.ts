@@ -2,8 +2,8 @@ import 'tabulator-tables/dist/css/tabulator.min.css'
 
 import { html } from 'lit'
 import type { PropertyValues, TemplateResult } from 'lit'
-import { Module, TabulatorFull } from 'tabulator-tables'
-import type { CellComponent, ColumnDefinition, Options, Tabulator } from 'tabulator-tables'
+import { TabulatorFull } from 'tabulator-tables'
+import type { CellComponent, ColumnDefinition, Options, RowComponent, Tabulator } from 'tabulator-tables'
 
 import type { Cell, Row } from './api.ts'
 import { display, PageElement } from './ui.ts'
@@ -11,38 +11,7 @@ import { display, PageElement } from './ui.ts'
 export const gridKey = '_qg_row_id'
 export const gridPinOrder = '_qg_pin_order'
 
-export interface GridOptions extends Options {
-  pinRows?: boolean
-}
-
-type GridRow = { getData: () => Row }
-
-class PinnedRows extends Module {
-  static override moduleName = 'qgPinnedRows'
-  declare registerDataHandler: (handler: (rows: GridRow[]) => GridRow[], priority: number) => void
-
-  constructor (table: Tabulator) {
-    super(table)
-    this.registerTableOption('pinRows', false)
-  }
-
-  override initialize (): void {
-    if (!(this.table.options as GridOptions).pinRows) return
-    // Run after Tabulator's filter (10) and sort (20) stages.
-    this.registerDataHandler(rows => {
-      const pinned: GridRow[] = []
-      const remaining: GridRow[] = []
-      for (const row of rows) {
-        const order = row.getData()[gridPinOrder]
-        if (typeof order === 'number') pinned[order] = row
-        else remaining.push(row)
-      }
-      return [...pinned.filter(Boolean), ...remaining]
-    }, 30)
-  }
-}
-
-TabulatorFull.registerModule(PinnedRows)
+export type GridOptions = Options
 
 const titles: Record<string, string> = {
   tech_area: 'Technology', sample_id: 'Sample ID', sample_name: 'Sample name', sample_type: 'Sample type',
@@ -96,6 +65,10 @@ function categoryFilter (title: string): Pick<ColumnDefinition, 'headerFilter' |
   }
 }
 
+export function isCategoryFilter (field: string): boolean {
+  return categorical.has(field)
+}
+
 export function gridColumn (field: string): ColumnDefinition {
   const name = field.replaceAll('_', ' ')
   const title = titles[field] ?? (name ? name[0].toUpperCase() + name.slice(1) : '#')
@@ -111,7 +84,7 @@ export function gridColumn (field: string): ColumnDefinition {
     widthGrow: wide.has(field) ? 2 : 1,
     formatter: cell => textNode(cell.getValue()),
     tooltip: (_event, cell) => textNode(cell.getValue()),
-    ...(categorical.has(field) ? categoryFilter(title) : {
+    ...(isCategoryFilter(field) ? categoryFilter(title) : {
       headerFilter: 'input',
       headerFilterPlaceholder: 'Filter',
       headerFilterParams: { elementAttributes: { 'aria-label': `Filter ${title}` } }
@@ -157,6 +130,7 @@ export class GridTable extends PageElement {
   private appliedRows: readonly Row[] | undefined
   private appliedColumns: ColumnDefinition[] = []
   private appliedFields = ''
+  private widthObserver?: ResizeObserver
 
   protected override updated (_changed: PropertyValues): void {
     if (!this.grid) this.mount()
@@ -170,6 +144,8 @@ export class GridTable extends PageElement {
 
   override disconnectedCallback (): void {
     const grid = this.grid
+    this.widthObserver?.disconnect()
+    this.widthObserver = undefined
     this.grid = undefined
     if (this.built) grid?.destroy()
     this.built = false
@@ -207,14 +183,31 @@ export class GridTable extends PageElement {
         return
       }
       this.built = true
+      if (this.options.autoResize === false) {
+        let width = host.clientWidth
+        this.widthObserver = new ResizeObserver(() => {
+          const measured = host.clientWidth
+          if (measured && measured !== width) {
+            width = measured
+            grid.redraw(true)
+          }
+        })
+        this.widthObserver.observe(host)
+      }
       this.sync()
       this.dispatchEvent(new CustomEvent('grid-ready', { detail: grid }))
+    })
+    grid.on('dataFiltered', (_filters, rows: RowComponent[]) => {
+      this.dispatchEvent(new CustomEvent('grid-filtered', { detail: rows.map(row => row.getIndex()) }))
     })
     grid.on('cellEditing', (cell: CellComponent) => {
       const field = cell.getColumn().getDefinition().title
       queueMicrotask(() => {
         cell.getElement().querySelector('input, textarea, select')?.setAttribute('aria-label', `Edit ${field}`)
       })
+    })
+    grid.on('cellClick', (_event, cell) => {
+      this.dispatchEvent(new CustomEvent('grid-cell', { detail: cell }))
     })
     grid.on('cellEdited', (cell: CellComponent) => {
       this.dispatchEvent(new CustomEvent('grid-edit', { detail: cell }))
@@ -233,7 +226,7 @@ export class GridTable extends PageElement {
     if (this.appliedRows !== this.rows) {
       this.appliedRows = this.rows
       const focused = document.activeElement
-      const checkboxLabel = this.options.pinRows && focused instanceof HTMLInputElement &&
+      const checkboxLabel = this.options.frozenRows && focused instanceof HTMLInputElement &&
         focused.type === 'checkbox' && grid.element.contains(focused) ? focused.getAttribute('aria-label') : null
       void grid.replaceData(this.rows.map(row => ({ ...row }))).then(() => {
         if (checkboxLabel && document.activeElement === document.body) {

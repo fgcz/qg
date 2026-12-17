@@ -236,6 +236,7 @@ def build_plate_figure(
                         "symbol": _symbols(cat_wells["container_id"].to_list(), cat_wells["n_orders"].to_list()),
                     },
                     showlegend=False,  # legends are provided by the dummy traces below
+                    customdata=list(zip(cat_wells["tray"].cast(pl.String), cat_wells["grid_position"], strict=True)),
                     text=cat_wells["hover"].to_list(),
                     hovertemplate="%{text}<extra></extra>",
                 ),

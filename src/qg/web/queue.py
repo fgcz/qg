@@ -60,6 +60,7 @@ class QueueDraft(BaseModel):
     polarity: list[Literal["pos", "neg"]]
     method: dict[Literal["pos", "neg"], str]
     randomization: Literal["no", "random", "blocked", "blocked_uniform"]
+    seed: int | None = Field(default=None, ge=0, le=2**32 - 1, strict=True)
     inj_vol: str = ""
     qc_frequency: str = ""
     start_tray: str = ""
@@ -99,6 +100,7 @@ class QueueDraft(BaseModel):
                 method_pos=self.method.get("pos") if "pos" in self.polarity else None,
                 method_neg=self.method.get("neg") if "neg" in self.polarity else None,
                 randomization=self.randomization,
+                seed=self.seed,
                 inj_vol_text=self.inj_vol,
                 qc_frequency_text="" if combo.qc_layout_name == "no_layout" else self.qc_frequency,
                 start_position=self.start_position,
@@ -157,12 +159,14 @@ class Run:
         media_type = "application/xml" if self.filename.endswith(".xml") else "text/csv"
         return attachment(self.content, self.filename, media_type)
 
-    def chart(self, kind: str, color: str, cell: int) -> dict:
+    def chart(self, kind: str, color: str, cell: int, tray: str = "") -> dict:
         if kind == "timeline":
             figure = build_timeline_figure(self.raw, color_by="qc_cadence" if color == "qc" else "grouping_var")
             score = queue_balance(self.raw)
         else:
             geometry = self.raw.filter((pl.col("row") != "") & (pl.col("col") != 0))
+            if tray:
+                geometry = geometry.filter(pl.col("tray").cast(pl.String) == tray)
             if geometry.is_empty():
                 return {"message": "Plate view is unavailable for a layout without row and column positions."}
             layout = self.config.plate_layouts.get_layout(self.input.parameters.plate_layout)
@@ -360,8 +364,9 @@ def queue_routes(service: QueueService, access: Callable[..., QueueAccess]) -> A
         kind: Literal["plate", "timeline"],
         color: Literal["type", "group", "qc"],
         cell: Annotated[int, Field(ge=14, le=52)] = 30,
+        tray: str = "",
     ):
-        return service.runs.get(actor.owner, run_id).chart(kind, color, cell)
+        return service.runs.get(actor.owner, run_id).chart(kind, color, cell, tray)
 
     return router
 

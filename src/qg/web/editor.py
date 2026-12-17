@@ -10,10 +10,13 @@ from typing import Annotated, Literal
 
 import polars as pl
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from qg.apps import editor_core
 from qg.config_models.loader import _DEFAULT_CONFIG_DIR, ConfigValidationError, QGConfiguration, qg_configuration
+from qg.config_models.positions import get_grid_position_converter
+from qg.utils import get_position_function
 from qg.web.server import web_app
 
 EditorMode = Literal["preview", "save", "review"]
@@ -38,6 +41,8 @@ class EditorDraft(BaseModel):
                 self.methods,
                 preserve_comments=True,
             )
+        except editor_core.EditorValidationError:
+            raise
         except (KeyError, TypeError, ValueError, ConfigValidationError, pl.exceptions.PolarsError) as exc:
             raise HTTPException(422, str(exc)) from exc
         for instrument in config.instruments.instruments:
@@ -66,6 +71,41 @@ def _review_settings_error() -> str:
     return ""
 
 
+def _position_examples(config: QGConfiguration, overview: editor_core.TableRows) -> dict[str, str]:
+    examples = {}
+    for sampler_name, layout_name, format_name in dict.fromkeys(
+        (row["sampler"], row["plate_layout"], row["output_format"]) for row in overview
+    ):
+        sampler = config.samplers.get_sampler(sampler_name)
+        layout = config.plate_layouts.get_layout(layout_name)
+        fmt = config.output_formats.get_format(format_name)
+        key = f"{sampler_name}/{layout_name}/{format_name}"
+        try:
+            row, col, tray = layout.rows[0], layout.cols[0], str(sampler.trays[0])
+            alpha = get_position_function(sampler.position_fun)(row, col)
+            converted = get_grid_position_converter(fmt.grid_position_conversion, layout).convert_grid_position(alpha)
+            grid = fmt.grid_position_format.format(row=row, col=col, grid_position=converted)
+            if fmt.tray_format:
+                tray = fmt.tray_format.format(tray=tray)
+            examples[key] = fmt.position_format.format(tray=tray, grid_position=grid)
+        except (ValueError, KeyError, IndexError) as exc:
+            examples[key] = f"Could not format example: {exc}"
+    return examples
+
+
+def _projection(config: QGConfiguration, draft: editor_core.EditorState) -> dict:
+    overview = sorted(draft.overview, key=lambda row: json.dumps(row, sort_keys=True))
+    return {
+        "overview": overview,
+        "settings": {"samplers": config.samplers.to_dict(), "patterns": config.queue_patterns.to_dict()},
+        "qc_layouts_well": draft.tables["qc_layouts_well"],
+        "qc_layouts_tip": draft.tables["qc_layouts_tip"],
+        "methods": draft.methods,
+        "method_options": draft.method_options,
+        "position_examples": _position_examples(config, overview),
+    }
+
+
 class EditorService:
     def __init__(self, config_dir: Path, mode: EditorMode) -> None:
         self.config_dir = config_dir
@@ -80,14 +120,15 @@ class EditorService:
             config = self._read()
             draft = editor_core.initial_editor_state(config)
             revision = _revision(config.serialize_all())
-            settings = {"samplers": config.samplers.to_dict(), "patterns": config.queue_patterns.to_dict()}
+            projection = _projection(config, draft)
         return {
             "mode": "editor",
             "editor_mode": self.mode,
             "login": login,
             "revision": revision,
             "review_error": _review_settings_error() if self.mode == "review" else "",
-            "settings": settings,
+            "settings": projection["settings"],
+            "projection": projection,
             **asdict(draft),
         }
 
@@ -105,10 +146,13 @@ class EditorService:
                 raise HTTPException(
                     500, "Configuration write failed. Check the current files before retrying."
                 ) from exc
-            revision = _revision(self._read().serialize_all())
+            saved = self._read()
+            revision = _revision(saved.serialize_all())
+            projection = _projection(saved, editor_core.initial_editor_state(saved))
         return {
             "message": f"Saved {len(written)} changed file(s)." if written else "No configuration files changed.",
             "written": written,
+            "projection": projection,
             "revision": revision,
         }
 
@@ -145,6 +189,13 @@ def editor_app(
     app = web_app()
     service = EditorService(config_dir, mode)
 
+    @app.exception_handler(editor_core.EditorValidationError)
+    def invalid_draft(_request: Request, exc: editor_core.EditorValidationError):
+        return JSONResponse(
+            status_code=422,
+            content={"detail": str(exc), "issues": [asdict(issue) for issue in exc.issues]},
+        )
+
     def employee_login(request: Request) -> str:
         return _editor_login(request, mode, allow_unauthenticated)
 
@@ -159,8 +210,11 @@ def editor_app(
 
     @app.post("/api/editor/validate")
     def validate(draft: EditorDraft, _login: Annotated[str, Depends(employee_login)]):
-        draft.configuration().serialize_all()
-        return {"message": "Configuration is valid."}
+        config = draft.configuration()
+        return {
+            "message": "Configuration is valid.",
+            "projection": _projection(config, editor_core.initial_editor_state(config)),
+        }
 
     if mode == "save":
 

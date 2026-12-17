@@ -13,9 +13,10 @@ from typing import Any
 
 import polars as pl
 import tomli_w
+from pydantic import ValidationError
 
 from qg.config_models.formatting import InstrumentsConfig, OutputFormatsConfig
-from qg.config_models.loader import QGConfiguration, read_header_comments
+from qg.config_models.loader import ConfigValidationError, QGConfiguration, read_header_comments
 from qg.config_models.methods import MethodsConfig, MethodsForInstrument
 from qg.config_models.positions import (
     PlateLayoutsConfig,
@@ -59,6 +60,15 @@ CSV_TABLE_COLUMNS: dict[str, list[str]] = {
     "sampler_plate_layouts": ["sampler", "plate_layout", "queue_type"],
 }
 
+CSV_CONFIG_MODELS = {
+    "instruments": (InstrumentsConfig, "instruments"),
+    "samples": (SamplesConfig, "samples"),
+    "qc_layouts_well": (QCLayoutsWellConfig, "samples"),
+    "qc_layouts_tip": (QCLayoutsTipConfig, "samples"),
+    "instrument_configs": (InstrumentConfigsConfig, "configs"),
+    "sampler_plate_layouts": (SamplerPlateLayoutsConfig, "mappings"),
+}
+
 TOML_CONFIG_CLASSES: dict[str, type] = {
     "output_formats": OutputFormatsConfig,
     "tech_area_defaults": TechAreaDefaultsConfig,
@@ -89,6 +99,45 @@ class ValidationOutcome:
 
     ok: bool
     message: str
+
+
+@dataclass(slots=True, frozen=True)
+class EditorIssue:
+    section: str
+    message: str
+    row: int | None = None
+    field: str | None = None
+    method: str | None = None
+    line: int | None = None
+    column: int | None = None
+
+
+class EditorValidationError(ValueError):
+    def __init__(self, issues: list[EditorIssue]) -> None:
+        self.issues = issues
+        super().__init__("\n".join(issue.message for issue in issues))
+
+
+def _model_issues(section: str, error: ValidationError, method: str | None = None) -> list[EditorIssue]:
+    return [
+        EditorIssue(
+            section,
+            item["msg"],
+            row=next((part for part in item["loc"] if isinstance(part, int)), None),
+            field=str(item["loc"][-1]) if item["loc"] else None,
+            method=method,
+        )
+        for item in error.errors(include_input=False)
+    ]
+
+
+def _toml_location(text: str, error: tomllib.TOMLDecodeError) -> tuple[int, int]:
+    # Python 3.13 includes the location in the message, while 3.14 also has attributes.
+    location = re.search(r"at line (\d+), column (\d+)", str(error))
+    if location:
+        return int(location[1]), int(location[2])
+    lines = text.split("\n")
+    return len(lines), len(lines[-1]) + 1
 
 
 def compact_toml(toml_str: str) -> str:
@@ -163,28 +212,42 @@ def build_config_from_payload(
     rebuilt config so ``QGConfiguration.write_all`` and ``serialize_all`` can
     round-trip comments.
     """
-    toml_configs = {
-        name: _parse_toml_config(toml[name], config_cls, preserve_comments=preserve_comments)
-        for name, config_cls in TOML_CONFIG_CLASSES.items()
-    }
-    return QGConfiguration.create(
-        instruments=InstrumentsConfig.from_table(_table(tables["instruments"], CSV_TABLE_COLUMNS["instruments"])),
-        samples=SamplesConfig.from_table(_table(tables["samples"], CSV_TABLE_COLUMNS["samples"])),
-        qc_layouts_well=QCLayoutsWellConfig.from_table(
-            _table(tables["qc_layouts_well"], CSV_TABLE_COLUMNS["qc_layouts_well"])
-        ),
-        qc_layouts_tip=QCLayoutsTipConfig.from_table(
-            _table(tables["qc_layouts_tip"], CSV_TABLE_COLUMNS["qc_layouts_tip"])
-        ),
-        instrument_configs=InstrumentConfigsConfig.from_table(
-            _table(tables["instrument_configs"], CSV_TABLE_COLUMNS["instrument_configs"])
-        ),
-        sampler_plate_layouts=SamplerPlateLayoutsConfig.from_table(
-            _table(tables["sampler_plate_layouts"], CSV_TABLE_COLUMNS["sampler_plate_layouts"])
-        ),
-        methods=_methods_from_store(methods),
-        **toml_configs,
-    )
+    configs: dict[str, Any] = {}
+    issues: list[EditorIssue] = []
+    for name, config_cls in TOML_CONFIG_CLASSES.items():
+        text = toml.get(name)
+        if text is None:
+            issues.append(EditorIssue(name, "This section is missing."))
+            continue
+        try:
+            configs[name] = _parse_toml_config(text, config_cls, preserve_comments=preserve_comments)
+        except tomllib.TOMLDecodeError as exc:
+            line, column = _toml_location(text, exc)
+            issues.append(EditorIssue(name, str(exc), line=line, column=column))
+        except (KeyError, TypeError, ValueError) as exc:
+            issues.append(EditorIssue(name, str(exc)))
+
+    for name, (model, field) in CSV_CONFIG_MODELS.items():
+        if name not in tables:
+            issues.append(EditorIssue(name, "This table is missing."))
+            continue
+        try:
+            configs[name] = model.model_validate({field: _rows(tables[name], CSV_TABLE_COLUMNS[name])})
+        except ValidationError as exc:
+            issues.extend(_model_issues(name, exc))
+
+    configs["methods"] = _methods_from_store(methods, issues)
+    if issues:
+        raise EditorValidationError(issues)
+    try:
+        return QGConfiguration.create(**configs)
+    except ConfigValidationError as exc:
+        raise EditorValidationError(
+            [
+                EditorIssue(next((name for name in configs if message.startswith(name)), "overview"), message)
+                for message in exc.errors
+            ]
+        ) from exc
 
 
 def validate_payload(
@@ -223,11 +286,8 @@ def _records(df: pl.DataFrame) -> TableRows:
     return df.to_dicts()
 
 
-def _table(rows: TableRows, columns: list[str]) -> pl.DataFrame:
-    if rows:
-        normalized = [{column: row.get(column) for column in columns} for row in rows]
-        return pl.DataFrame(normalized)
-    return pl.DataFrame({column: [] for column in columns})
+def _rows(rows: TableRows, columns: list[str]) -> TableRows:
+    return [{column: row.get(column) for column in columns} for row in rows]
 
 
 def _parse_toml_config(text: str, config_cls: type, *, preserve_comments: bool = False) -> Any:
@@ -248,16 +308,18 @@ def methods_store_from_config(methods: MethodsConfig) -> MethodStore:
     }
 
 
-def _methods_from_store(methods: MethodStore) -> MethodsConfig:
+def _methods_from_store(methods: MethodStore, issues: list[EditorIssue]) -> MethodsConfig:
     config = MethodsConfig()
     for key, rows in methods.items():
         tech_area, instrument = split_method_key(key)
-        config.add_instrument_methods(
-            tech_area,
-            instrument,
-            MethodsForInstrument.from_table(
-                _table(rows, METHOD_COLUMNS),
-                config_path=MethodsConfig.config_folder / tech_area / f"{instrument}_methods.csv",
-            ),
-        )
+        try:
+            model = MethodsForInstrument.model_validate(
+                {
+                    "methods": _rows(rows, METHOD_COLUMNS),
+                    "config_path": MethodsConfig.config_folder / tech_area / f"{instrument}_methods.csv",
+                }
+            )
+            config.add_instrument_methods(tech_area, instrument, model)
+        except ValidationError as exc:
+            issues.extend(_model_issues("methods", exc, key))
     return config

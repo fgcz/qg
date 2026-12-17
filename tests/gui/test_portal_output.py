@@ -255,6 +255,8 @@ def test_conversion_and_adding_order_preserve_sample_edits(page: Page, portal_ur
     tab(page, "Edit samples")
     convert.uncheck()
     expect(page.get_by_text("15 of 16 included", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Sample editor", exact=True)).to_have_attribute("aria-pressed", "true")
+    page.get_by_role("button", name="Sample selection", exact=True).click()
     expect(page.get_by_role("checkbox", name=f"Include {excluded}", exact=True)).not_to_be_checked()
     expect(page.get_by_role("checkbox", name="Include Renamed_Sample", exact=True)).to_be_checked()
     assert errors == []

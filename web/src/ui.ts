@@ -49,9 +49,9 @@ export function display (value: Cell | undefined): string {
   return value == null ? '' : String(value)
 }
 
-export function tabBar (options: readonly string[], active: string, choose: (value: string) => void): TemplateResult {
+export function tabBar (options: readonly string[], active: string, choose: (value: string) => void, badge?: (value: string) => string): TemplateResult {
   return html`<nav class="tabs" aria-label="Views">${options.map(tab =>
     html`<button type="button" aria-current=${tab === active ? 'page' : 'false'}
-      @click=${() => choose(tab)}>${tab}</button>`)}
+      @click=${() => choose(tab)}>${tab}${badge?.(tab) ? html` <span class="issue-count">${badge(tab)}</span>` : nothing}</button>`)}
   </nav>`
 }

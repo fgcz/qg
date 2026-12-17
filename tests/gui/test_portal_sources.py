@@ -72,7 +72,7 @@ def test_selected_orders_stay_at_the_top_through_sorting_and_filtering(page: Pag
     page.goto(portal_url)
     choose(page, "Technology", "Proteomics")
     grid = page.get_by_role("grid", name="Orders and projects")
-    table_body = grid.locator(".tabulator-tableholder")
+    table_body = grid
     checkboxes = table_body.get_by_role("checkbox", name=re.compile("^Select order "))
     first = table_body.get_by_role("checkbox", name="Select order 37181", exact=True)
     second = table_body.get_by_role("checkbox", name="Select order 37180", exact=True)
@@ -162,7 +162,7 @@ def test_plate_order_can_generate_a_vial_queue_and_restore_plate_placement(page:
     expect_included(page, 12)
     expect(samples.get_by_label("Filter Well", exact=True)).to_have_count(0)
     expect(page.get_by_text("0 on injection plates · 0 in storage boxes · 12 loose", exact=False)).to_be_visible()
-    expect(page.get_by_role("group", name="Plates (first order)")).to_have_count(0)
+    expect(page.get_by_role("group", name=re.compile("^Plates · order"))).to_have_count(0)
     choose(page, "Starting well", "B2")
 
     saved = parameters(page)
@@ -222,7 +222,7 @@ def test_switching_mixed_selection_to_plate_removes_vial_only_hardware(page: Pag
 def test_plate_picker_follows_queue_type(page: Page, portal_url: str, mode: str):
     open_portal(page, portal_url, 37183, technology="Metabolomics")
     choose(page, "Queue type", mode)
-    plates = page.get_by_role("group", name="Plates (first order)")
+    plates = page.get_by_role("group", name=re.compile("^Plates · order"))
     if mode == "Plate":
         expect(plates.get_by_role("checkbox", name="50003", exact=True)).to_be_visible()
     else:
@@ -277,7 +277,7 @@ def test_derived_plate_samples_are_available_in_order_items(page: Page, portal_u
     page.goto(portal_url)
     choose(page, "Queue type", "Plate")
     expect_included(page, 2)
-    expect(page.get_by_role("group", name="Plates (first order)")).to_be_visible()
+    expect(page.get_by_role("group", name=re.compile("^Plates · order"))).to_be_visible()
     expect(page.get_by_role("group", name="Sample generations")).to_be_visible()
     expect(
         page.get_by_text("2 on injection plates · 2 in storage boxes · 1 loose · 3 derived", exact=False)
@@ -323,3 +323,65 @@ def test_valid_combinations_table_is_accessible_before_selecting_an_order(page: 
     results = page.get_by_role("region", name="Queue results")
     expect(results.get_by_role("grid")).to_be_visible()
     expect(results.get_by_text(re.compile(r"\d+ of \d+ match the current settings"))).to_be_visible()
+
+
+def test_checked_order_stays_under_headers_when_the_body_scrolls(page: Page, portal_url: str):
+    page.set_viewport_size({"width": 1200, "height": 500})
+
+    def extend_orders(route):
+        response = route.fetch()
+        orders = response.json()
+        orders.extend(
+            {**orders[0], "Container ID": 50000 + index, "Container Name": f"Synthetic order {index}"}
+            for index in range(35)
+        )
+        route.fulfill(response=response, json=orders)
+
+    page.route("**/api/orders", extend_orders)
+    open_portal(page, portal_url, 37180)
+    page.get_by_label("Find an order or project").clear()
+    grid = page.get_by_role("grid", name="Orders and projects")
+    selected = grid.get_by_role("checkbox", name="Select order 37180", exact=True)
+    expect(selected).to_be_checked()
+    body = grid.locator(".tabulator-tableholder")
+    initial = selected.bounding_box()
+    assert initial
+    assert body.evaluate("body => { body.scrollTop = 600; return body.scrollTop }") > 200
+    current = selected.bounding_box()
+    assert current and abs(current["y"] - initial["y"]) <= 1
+    assert current["y"] > grid.get_by_role("columnheader", name="Select").bounding_box()["y"]
+    selected.click()
+    expect(page.get_by_text("Selected · 37180", exact=True)).to_have_count(0)
+
+
+def test_sample_read_error_has_one_retry_and_keeps_the_order(page: Page, portal_url: str):
+    failures = 1
+
+    def fail_one_read(route):
+        nonlocal failures
+        if failures:
+            failures -= 1
+            route.fulfill(status=500, json={"detail": "test read failure"})
+        else:
+            route.continue_()
+
+    page.route("**/api/orders/samples", fail_one_read)
+    open_portal(page, portal_url, 37180)
+    expect(page.get_by_role("alert").filter(has_text="Could not load samples")).to_be_visible()
+    expect(page.get_by_text("No samples found", exact=False)).to_have_count(0)
+    page.get_by_role("button", name="Retry loading samples", exact=True).click()
+    expect(page.get_by_role("grid", name="Formatted queue")).to_be_visible()
+    expect(page.get_by_role("alert")).to_have_count(0)
+    expect(page.get_by_role("checkbox", name="Select order 37180", exact=True)).to_be_checked()
+
+
+def test_desktop_collapsed_order_input_shows_the_target_and_queue_rows(page: Page, portal_url: str):
+    page.set_viewport_size({"width": 1366, "height": 768})
+    open_portal(page, portal_url, 37180)
+    vanquish(page)
+    page.get_by_role("button", name="Collapse input", exact=True).click()
+    page.evaluate("window.scrollTo(0, 0)")
+    expect(page.get_by_role("button", name="Edit orders", exact=True)).to_be_in_viewport()
+    expect(page.get_by_label("Upload target", exact=True)).to_be_in_viewport()
+    table = page.get_by_role("grid", name="Formatted queue")
+    expect(table.get_by_role("row").nth(5)).to_be_in_viewport(ratio=0.99)

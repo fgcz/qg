@@ -50,6 +50,7 @@ def test_edit_samples_and_download_a_local_queue(page: Page, local_url: str):
 
 def test_replay_renders_both_plots_and_keeps_saved_parameters(page: Page, local_url: str):
     page.goto(local_url)
+    page.get_by_role("button", name="Saved run", exact=True).click()
     page.get_by_label("Bundled saved runs").select_option("repro_proteomics_12")
     expect(page.get_by_role("heading", name="Reproducing a saved run")).to_be_visible()
     page.get_by_role("button", name="Visualizations").click()
@@ -120,7 +121,7 @@ def test_editor_preview_preserves_tab_edits_and_validates_toml(page: Page, previ
     page.get_by_role("button", name="Queue Patterns").click()
     expect(field).to_have_text("[invalid toml")
     page.get_by_role("button", name="Validate", exact=True).click()
-    expect(page.get_by_role("alert")).to_contain_text("Expected")
+    expect(page.get_by_role("alert")).to_contain_text("configuration issue")
     expect(page.get_by_role("button", name="Save all")).to_have_count(0)
     page.once("dialog", lambda dialog: dialog.accept())
     page.get_by_role("button", name="Reload original").click()
@@ -156,7 +157,7 @@ def test_toml_editors_highlight_config_and_support_undo(page: Page, preview_url:
             field.scroll_into_view_if_needed()
             field.press("PageDown")
             expect(field.locator(".tok-propertyName").first).to_be_visible()
-    expect(page.locator(".cm-lineNumbers")).to_have_count(2)
+    expect(page.locator(".cm-lineNumbers:visible")).to_have_count(2)
 
 
 def test_late_generation_response_does_not_replace_the_current_draft(page: Page, local_url: str):
@@ -444,3 +445,53 @@ def test_editor_returns_through_nested_reference_repairs(page: Page, preview_url
     expect(astral.get_by_role("combobox", name="Edit Default pattern")).to_be_focused()
     expect(astral.get_by_role("combobox", name="Edit Default pattern")).to_have_value("evosep_qc")
     expect(return_to_row).to_have_count(0)
+
+
+def test_editor_locates_toml_issue_and_preserves_cursor_and_undo(page: Page, preview_url: str):
+    page.goto(preview_url)
+    page.get_by_role("button", name="Queue Patterns", exact=True).click()
+    toml = page.get_by_role("textbox", name="Queue patterns TOML", exact=True)
+    page.get_by_label("Jump to section in Queue patterns TOML").select_option("Proteomics.standard")
+    expect(toml).to_be_focused()
+    toml.press("ControlOrMeta+End")
+    toml.press("End")
+    page.keyboard.insert_text("\n[bad")
+    page.get_by_role("button", name="Validate", exact=True).click()
+    issue = page.get_by_role("button", name=re.compile("Queue Patterns · Line"))
+    expect(issue).to_be_visible()
+    issue.click()
+    expect(toml).to_be_focused()
+    page.get_by_role("button", name="Samples", exact=True).click()
+    page.get_by_role("navigation", name="Views").get_by_role("button", name=re.compile("^Queue Patterns")).click()
+    toml.press("ControlOrMeta+z")
+    expect(toml).not_to_contain_text("[bad")
+    page.get_by_role("button", name="Validate", exact=True).click()
+    expect(page.get_by_role("status").filter(has_text="Configuration is valid")).to_be_visible()
+
+
+def test_editor_rows_can_be_undeleted_and_patterns_refresh_combinations(page: Page, preview_url: str):
+    page.goto(preview_url)
+    page.get_by_role("button", name="All Combinations", exact=True).click()
+    before = page.get_by_text(re.compile(r"^\d+ configurations$")).inner_text()
+    page.get_by_role("button", name="Queue Patterns", exact=True).click()
+    toml = page.get_by_role("textbox", name="Queue patterns TOML", exact=True)
+    toml.press("ControlOrMeta+End")
+    toml.press("End")
+    page.keyboard.insert_text("""
+[Proteomics.ui_review_gui]
+description = "UI review example"
+run_QC_after_n_samples = 2
+start = ["QC01"]
+middle = ["QC01"]
+end = ["QC01"]
+""")
+    page.get_by_role("button", name="Validate", exact=True).click()
+    expect(page.get_by_role("status").filter(has_text="Configuration is valid")).to_be_visible()
+    page.get_by_role("button", name="All Combinations", exact=True).click()
+    expect(page.get_by_text(re.compile(r"^\d+ configurations$"))).not_to_have_text(before)
+    page.get_by_role("button", name="Samples", exact=True).click()
+    grid = page.get_by_role("grid", name="Sample types")
+    sample = grid.get_by_role("row").filter(has_text="autoQC01").first
+    sample.get_by_role("button", name=re.compile("^Delete row")).click()
+    page.get_by_role("button", name="Undo delete", exact=True).click()
+    expect(sample).to_be_visible()

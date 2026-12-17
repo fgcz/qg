@@ -11,6 +11,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Create missing configuration entries from unresolved table references and return to the original cell.
 
 ### Changed
+- Keep queue seeds, the active view and table settings through edits, and provide explicit reshuffling and saved-run input modes.
+- Pin checked B-Fabric orders under the table headers, and add compact queue controls, linked plot details and run statistics.
+- Refresh configuration summaries after validation and save, and link validation issues to table cells or TOML lines.
+- Preserve editor context across tabs, with TOML section navigation, filtered row creation, deletion undo and configuration previews.
 - Replaced the local queue app, B-Fabric queue app and configuration editor with a shared Lit/Vite frontend served by FastAPI.
 - Use compact Tabulator grids for configuration editing, queue previews, sample editing, and B-Fabric order selection.
 - Use CodeMirror with TOML highlighting and line numbers in the config editor.

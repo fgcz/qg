@@ -99,3 +99,7 @@ tag → CI image build, bumping `IMAGE_TAG`, redeploy, rollback, and secrets —
   employee / non-employee access model.
 - [Deployment](developers/deployment.md) — production deployment, cache refresh,
   and secrets.
+
+Checked orders stay directly below the order table headers while you scroll and can be unchecked there. **Collapse input** leaves the order count and included sample count visible. Select **Edit orders** to reopen the browser. For a mixed sample source, check the available and included counts beside the conversion option. The plate selector names the affected order and **All plates** clears its filter.
+
+A failed sample or order read offers a retry. If your session has expired, reopen Queue Generator from B-Fabric. When a queue exceeds tray capacity, **Choose fewer plates** takes you to the selection controls and preserves your current view until you use it.

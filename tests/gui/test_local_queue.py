@@ -2,6 +2,7 @@
 
 import csv
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -68,6 +69,7 @@ def test_queue_tabs_go_straight_to_their_content(page: Page, local_url: str):
 
 def test_bundled_replay_displays_read_only_settings_and_a_download(page: Page, local_url: str):
     page.goto(local_url)
+    page.get_by_role("button", name="Saved run", exact=True).click()
     choose(page, "Bundled saved runs", "repro_proteomics_12")
     expect(page.get_by_role("heading", name="Reproducing a saved run")).to_be_visible()
     expect(page.get_by_label("Technology", exact=True)).to_have_count(0)
@@ -81,6 +83,7 @@ def test_bundled_replay_displays_read_only_settings_and_a_download(page: Page, l
 def test_parameters_show_summary_and_fold_read_only_json(page: Page, local_url: str, replay: bool, queue_type: str):
     page.goto(local_url)
     if replay:
+        page.get_by_role("button", name="Saved run", exact=True).click()
         choose(page, "Bundled saved runs", "repro_proteomics_12")
     else:
         choose(page, "Bundled sample tables", "plate_5x5")
@@ -121,7 +124,7 @@ def test_parameter_counts_include_calibration_standards(page: Page, local_url: s
         page.get_by_label(f"Level {level}", exact=True).fill(str(level))
     tab(page, "Parameters")
 
-    expect(page.locator('dl[aria-label="Queue statistics"] > div')).to_have_text(
+    expect(page.locator('dl[aria-label="Queue statistics"]:visible > div')).to_have_text(
         [
             "Total injections 308",
             "Samples 25",
@@ -136,10 +139,11 @@ def test_parameter_counts_include_calibration_standards(page: Page, local_url: s
 
 def test_parameter_counts_distinguish_samples_from_dual_polarity_injections(page: Page, local_url: str):
     page.goto(local_url)
+    page.get_by_role("button", name="Saved run", exact=True).click()
     choose(page, "Bundled saved runs", "lipidomics_standard")
     tab(page, "Parameters")
 
-    expect(page.locator('dl[aria-label="Queue statistics"] > div')).to_have_text(
+    expect(page.locator('dl[aria-label="Queue statistics"]:visible > div')).to_have_text(
         [
             "Total injections 60",
             "Samples 12",
@@ -160,6 +164,7 @@ def test_uploaded_replay_uses_its_embedded_output_format(page: Page, local_url: 
     params_path.write_text(run.model_dump_json())
 
     page.goto(local_url)
+    page.get_by_role("button", name="Saved run", exact=True).click()
     page.get_by_label("Upload Parameters JSON", exact=True).set_input_files(params_path)
     _, path = download(page, "Download queue file")
     assert "Config Source" in path.read_text()
@@ -216,3 +221,105 @@ def test_incomplete_plate_upload_prompts_before_assigning_vials(page: Page, loca
     page.get_by_role("button", name="Use as vials", exact=True).click()
     expect(page.get_by_text("incomplete.csv · 1 samples", exact=True)).to_be_visible()
     expect(page.get_by_label("Queue type", exact=True)).to_have_value("Vial")
+
+
+def test_local_replay_restores_draft_settings_and_visualization(page: Page, local_url: str):
+    page.goto(local_url)
+    choose(page, "Bundled sample tables", "plate_5x5")
+    page.get_by_role("button", name="Use recommended settings", exact=True).click()
+    expect(page.get_by_label("Instrument", exact=True)).to_have_value("ASTRAL_1")
+    page.get_by_label("Queue name", exact=True).fill("draft-before-replay")
+    expect_plate_and_timeline(page)
+    choose(page, "Color by", "QC cadence")
+    tab(page, "Parameters")
+    tab(page, "Visualizations")
+    expect(page.get_by_label("View", exact=True)).to_have_value("Acquisition timeline")
+    expect(page.get_by_label("Color by", exact=True)).to_have_value("QC cadence")
+
+    page.get_by_role("button", name="Saved run", exact=True).click()
+    choose(page, "Bundled saved runs", "repro_proteomics_12")
+    expect(page.get_by_role("link", name="Download queue file")).to_be_visible()
+    expect(page.get_by_label("Bundled sample tables")).to_have_count(0)
+    page.get_by_role("button", name="Exit replay", exact=True).click()
+    expect(page.get_by_label("Queue name", exact=True)).to_have_value("draft-before-replay")
+    expect(page.get_by_label("Bundled sample tables")).to_have_value("plate_5x5")
+
+
+def test_reshuffle_is_explicit_and_invalid_sample_upload_can_be_replaced(page: Page, local_url: str):
+    from tests.gui.queue_browser import parameters
+
+    page.goto(local_url)
+    page.get_by_label("Upload CSV or XLSX", exact=True).set_input_files(
+        {
+            "name": "broken.csv",
+            "mimeType": "text/csv",
+            "buffer": b"unrelated\n1\n",
+        }
+    )
+    expect(page.get_by_role("alert")).to_be_visible()
+    choose(page, "Bundled sample tables", "vial_5x5")
+    page.get_by_role("button", name="Use recommended settings").click()
+    choose(page, "Randomization", "random")
+    before = parameters(page)
+    page.get_by_label("Sample volume (µL)", exact=True).fill("2.5")
+    edited = parameters(page)
+    assert before["parameters"]["seed"] == edited["parameters"]["seed"]
+    assert before["parameters"]["queue_name"] == edited["parameters"]["queue_name"]
+    page.get_by_role("button", name="Reshuffle", exact=True).click()
+    shuffled = parameters(page)
+    assert shuffled["parameters"]["seed"] != edited["parameters"]["seed"]
+
+
+def test_narrow_queue_workspace_can_reach_results_without_page_overflow(page: Page, local_url: str):
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(local_url)
+    choose(page, "Bundled sample tables", "vial_5x5")
+    page.get_by_role("button", name="Use recommended settings").click()
+    page.get_by_role("button", name="Collapse input").click()
+    page.get_by_role("link", name="Jump to results").press("Enter")
+    expect(page.get_by_role("region", name="Queue results")).to_be_focused()
+    expect(page.get_by_role("grid", name="Formatted queue")).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390
+    page.get_by_role("button", name="Show queue settings").click()
+    expect(page.get_by_label("Technology", exact=True)).to_be_visible()
+
+
+def test_plot_well_lists_all_associated_injections(page: Page, local_url: str):
+    page.goto(local_url)
+    choose(page, "Bundled sample tables", "plate_5x5")
+    page.get_by_role("button", name="Use recommended settings").click()
+    tab(page, "Visualizations")
+    chart = page.locator('.chart[data-rendered="plate"]')
+    expect(chart).to_be_visible()
+    choose(page, "Focus tray", "B")
+    expect(chart).to_be_visible()
+    chosen = chart.evaluate("""plot => {
+        const mark = plot.data.find(trace => trace.customdata?.length).customdata[0]
+        plot.emit('plotly_click', {points: [{customdata: mark}]})
+        return mark
+    }""")
+    rows = page.get_by_role("grid", name="Chart injections")
+    expect(rows).to_be_visible()
+    expect(rows.get_by_role("gridcell", name=chosen[1], exact=True).first).to_be_visible()
+
+
+def test_filtered_sample_actions_and_apply_combination_keep_their_scope(page: Page, local_url: str):
+    page.goto(local_url)
+    choose(page, "Bundled sample tables", "vial_5x5")
+    page.get_by_role("button", name="Use recommended settings").click()
+    tab(page, "Edit samples")
+    samples = page.get_by_role("grid", name="Sample selection", exact=True)
+    samples.get_by_label("Filter Sample ID", exact=True).press_sequentially("100001")
+    page.get_by_role("button", name="Exclude filtered samples").click()
+    expect(page.get_by_text("24 of 25 included", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Include filtered samples").click()
+    expect(page.get_by_text("25 of 25 included", exact=True)).to_be_visible()
+
+    tab(page, "Valid combinations")
+    grid = page.get_by_role("grid", name="Valid combinations")
+    pattern = grid.get_by_label("Filter Pattern name", exact=True)
+    pattern.press_sequentially("simple_clean")
+    grid.get_by_role("button", name=re.compile("^Apply Proteomics .* Vial .* simple_clean$")).first.click()
+    page.get_by_role("button", name="Apply settings", exact=True).click()
+    expect(page.get_by_label("Pattern", exact=True)).to_have_value("simple_clean")
+    expect(pattern).to_have_value("simple_clean")

@@ -127,7 +127,10 @@ def test_mounted_app_serves_relative_assets_and_bootstrap():
 def test_editor_preview_validates_and_never_saves():
     client = TestClient(editor_app(_DEFAULT_CONFIG_DIR), headers=HEADERS)
     draft = client.get("/api/bootstrap").json()
-    assert client.post("/api/editor/validate", json=draft).json() == {"message": "Configuration is valid."}
+    validated = client.post("/api/editor/validate", json=draft)
+    assert validated.status_code == 200
+    assert validated.json()["message"] == "Configuration is valid."
+    assert validated.json()["projection"] == draft["projection"]
     assert client.post("/api/editor/save", json=draft).status_code == 404
     assert client.post("/api/editor/review", json=draft).status_code == 404
 
@@ -257,3 +260,43 @@ def test_replay_rejects_an_invalid_override_before_generation(local):
     response = local.post("/api/queue/replay", files={"file": ("saved.json", json.dumps(saved))})
     assert response.status_code == 422
     assert "QC frequency" in response.json()["detail"]
+
+
+def test_draft_seed_keeps_automatic_name_and_randomized_order(local):
+    combo = choose_combo(
+        local.get("/api/bootstrap").json(),
+        tech_area="Proteomics",
+        instrument="ASTRAL_1",
+        sampler="Vanquish",
+        queue_type="Vial",
+        qc_layout_name="standard",
+        pattern_name="standard",
+    )
+    rows = local.get("/api/samples/examples/vial_5x5").json()["rows"]
+    draft = queue_draft(combo, rows, queue_name="", seed=0, randomization="random")
+    first = local.post("/api/queue/runs", json=draft).json()
+    second = local.post("/api/queue/runs", json={**draft, "inj_vol": "2.5"}).json()
+    changed = local.post("/api/queue/runs", json={**draft, "seed": 765}).json()
+
+    def injection_order(run):
+        return [row["sample_id"] for row in run["raw"] if row["slot_kind"] == "user"]
+
+    assert first["parameters"]["queue_name"] == second["parameters"]["queue_name"] == "00000000"
+    assert injection_order(first) == injection_order(second)
+    assert injection_order(first) != injection_order(changed)
+    saved = local.get(download_path(changed, "parameters")).content
+    replay = local.post("/api/queue/replay", files={"file": ("run.json", saved)}).json()
+    assert changed["raw"] == replay["raw"]
+    assert local.post("/api/queue/runs", json={**draft, "seed": 2**32}).status_code == 422
+
+
+def test_editor_validation_reports_submitted_rows_and_toml_locations():
+    client = TestClient(editor_app(), headers=HEADERS)
+    draft = client.get("/api/bootstrap").json()
+    draft["tables"]["samples"][1]["inj_vol"] = -1
+    draft["toml"]["queue_patterns"] = "# Heading\n[broken"
+    invalid = client.post("/api/editor/validate", json=draft)
+    assert invalid.status_code == 422
+    issues = invalid.json()["issues"]
+    assert any(issue["section"] == "samples" and issue["row"] == 1 and issue["field"] == "inj_vol" for issue in issues)
+    assert any(issue["section"] == "queue_patterns" and issue["line"] == 2 and issue["column"] > 0 for issue in issues)

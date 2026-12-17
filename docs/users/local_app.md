@@ -53,9 +53,8 @@ Use the sidebar exactly as in the portal app: Technology → Queue Type → Samp
 randomization, date, user, injection volume, and QC frequency. The **Sample
 Selection** tab lets you uncheck samples or reorder them.
 
-- **Randomization** (`no` / `random` / `blocked` / `blocked_uniform`) shuffles
-  user samples within each container. Set a `seed` (in a downloaded parameters
-  JSON) to reproduce a run; otherwise one is drawn and recorded.
+- **Randomization** shuffles samples within each container. The two blocked modes use the Group column. Once a queue generates, its seed stays stable through edits. **Reshuffle** chooses another seed. The seed also supplies the automatic queue name.
+- **Collapse input** keeps the source and included count visible. **Jump to results** focuses the output panel. The preview shows the injection breakdown and an optional raw view with acquisition numbers and complete paths.
 - The **Visualizations** tab shows the plate layout and the acquisition-order
   timeline, each annotated with an η² **balance score** (0 = group evenly
   interleaved, 1 = fully separated). Uploads with a `grouping_var` make this
@@ -70,7 +69,7 @@ as a queue is generated (no upload step). The **Parameters** tab shows the total
 
 ## Reproduce a saved run
 
-Upload Parameters JSON or select a bundled saved run. The app uses the embedded configuration and saved seed, displays the effective settings, and regenerates the preview and downloads. Clear the saved run to return to the sample draft.
+Choose **Saved run** to upload Parameters JSON or select a bundled saved run. The app uses the embedded configuration and saved seed, displays the effective settings, and regenerates the preview and downloads. **Exit replay** restores your sample draft. In **Sample table** mode, choose an example or upload your own file. Apply a bundled example’s instrument and sampler with **Use recommended settings**.
 
 ## Differences from the portal app
 

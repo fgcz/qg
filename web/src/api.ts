@@ -52,6 +52,26 @@ export interface PortalBootstrap extends QueueBootstrap {
   sources: string[]
 }
 
+export interface EditorIssue {
+  section: string
+  message: string
+  row: number | null
+  field: string | null
+  method: string | null
+  line: number | null
+  column: number | null
+}
+
+export interface EditorProjection {
+  position_examples: Record<string, string>
+  overview: Combination[]
+  settings: EditorBootstrap['settings']
+  qc_layouts_well: Row[]
+  qc_layouts_tip: Row[]
+  methods: Record<string, Row[]>
+  method_options: string[]
+}
+
 export interface EditorBootstrap {
   mode: 'editor'
   editor_mode: 'preview' | 'save' | 'review'
@@ -65,6 +85,7 @@ export interface EditorBootstrap {
   method_columns: string[]
   method_options: string[]
   overview: Combination[]
+  projection: EditorProjection
   settings: {
     samplers: Record<string, object>
     patterns: Record<string, Record<string, object>>
@@ -120,7 +141,7 @@ export function url (path: string): string {
 }
 
 export class RequestError extends Error {
-  constructor (message: string, readonly status: number, readonly code?: string) { super(message) }
+  constructor (message: string, readonly status: number, readonly code?: string, readonly issues: EditorIssue[] = []) { super(message) }
 }
 
 async function request (path: string, options: RequestInit): Promise<Response> {
@@ -129,15 +150,15 @@ async function request (path: string, options: RequestInit): Promise<Response> {
     const fallback = response.status === 401 || response.status === 403
       ? 'Access denied or the session has expired.'
       : `Request failed (${response.status}).`
-    const body = await response.json().catch(() => null) as { detail?: unknown } | null
+    const body = await response.json().catch(() => null) as { detail?: unknown, issues?: EditorIssue[] } | null
     const detail = body?.detail
     if (Array.isArray(detail)) {
-      throw new Error(detail.map(item => `${item.loc?.slice(1).join(' › ')}: ${item.msg}`).join('\n'))
+      throw new RequestError(detail.map(item => `${item.loc?.slice(1).join(' › ')}: ${item.msg}`).join('\n'), response.status)
     }
     if (detail && typeof detail === 'object' && 'message' in detail && typeof detail.message === 'string') {
       throw new RequestError(detail.message, response.status, 'code' in detail ? String(detail.code) : undefined)
     }
-    throw new RequestError(typeof detail === 'string' ? detail : fallback, response.status)
+    throw new RequestError(typeof detail === 'string' ? detail : fallback, response.status, undefined, body?.issues)
   }
   return response
 }

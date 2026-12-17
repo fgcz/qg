@@ -5,7 +5,7 @@ import type { CellComponent, ColumnDefinition, Filter, Sorter, Tabulator } from 
 import type { Cell, Row } from './api.ts'
 import { editorLocations } from './editor-references.ts'
 import type { ReferenceAction, References } from './editor-references.ts'
-import { gridColumn, gridKey } from './table.ts'
+import { gridColumn, gridKey, isCategoryFilter } from './table.ts'
 import { display, PageElement } from './ui.ts'
 
 const numeric = new Set(['level', 'inj_vol', 'col', 'position_start', 'position_end'])
@@ -47,11 +47,20 @@ export class ConfigTable extends PageElement {
   private source: Row[] | undefined
   private error = ''
   private handledFocus?: TableFocus
+  // A height change from adding or filtering rows should leave the active cell editor intact.
+  private readonly gridOptions = {autoResize: false}
+  private deleted?: { row: Row, index: number }
+  private activeCount: number | null = null
+  private pendingFilters?: Row
+  private previousFilters?: Pick<Filter, 'field' | 'value'>[]
 
   protected override willUpdate (): void {
     if (this.source === this.rows) return
     this.source = this.rows
     this.draft.clear()
+    this.deleted = undefined
+    this.previousFilters = undefined
+    this.activeCount = null
     this.gridRows = this.rows.map(row => this.indexed(row))
     this.columns = [this.removeColumn(), ...this.fields.map(field => this.editableColumn(field))]
   }
@@ -191,7 +200,7 @@ export class ConfigTable extends PageElement {
   }
 
   private async reveal (grid: Tabulator, request: TableFocus): Promise<void> {
-    const key = this.gridRows[this.rows.indexOf(request.row)]?.[gridKey]
+    const key = [...this.draft].find(([, value]) => value === request.row)?.[0]
     const row = typeof key === 'number' && grid.getRow(key)
     if (!row) {
       this.error = 'The original row was removed.'
@@ -200,16 +209,22 @@ export class ConfigTable extends PageElement {
     }
     if (request.sort?.length) grid.setSort(request.sort)
     for (const filter of request.filters ?? []) grid.setHeaderFilterValue(filter.field, filter.value)
-    if (request.filters?.length && !grid.getRows('active').some(active => active.getIndex() === row.getIndex())) {
+    if (!grid.getRows('active').some(active => active.getIndex() === row.getIndex())) {
+      this.previousFilters = grid.getHeaderFilters()
       grid.clearHeaderFilter()
+      this.requestUpdate()
     }
-    await row.scrollTo('center', false)
-    const cell = row.getCell(request.field)
-    // Work around Tabulator's pending table-level scroll promise using the column component.
+    this.dispatchEvent(new CustomEvent<Row>('config-row', { detail: request.row }))
+    // Let the tab become visible and Tabulator lay out the filtered rows before moving focus.
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    await row.scrollTo('nearest', true)
+    const cell = row.getCell(this.fields.includes(request.field) ? request.field : this.fields[0])
     await cell.getColumn().scrollTo('middle', true)
     if (!this.isConnected || this.grid !== grid) return
     cell.getElement().scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    cell.edit()
+    // Scrolling can cause the virtual table to rebuild cells during the next frame.
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    if (this.isConnected && this.grid === grid) cell.edit()
   }
 
   private removeColumn (): ColumnDefinition {
@@ -219,8 +234,12 @@ export class ConfigTable extends PageElement {
         const button = document.createElement('button')
         button.type = 'button'
         button.className = 'grid-delete'
-        button.setAttribute('aria-label', 'Delete row')
-        button.title = 'Delete row'
+        const row = cell.getRow().getData() as Row
+        const identity = ['tech_area', 'instrument', 'sampler', 'sample_id', 'qc_layout_name', 'plate_layout', 'method_name']
+          .map(field => display(row[field])).filter(Boolean).join(' · ')
+        button.title = `Delete row · ${identity || Number(cell.getRow().getPosition())}`
+        button.setAttribute('aria-label', button.title)
+        button.disabled = this.disabled
         button.textContent = '×'
         button.addEventListener('click', () => { void this.deleteRow(cell) })
         return button
@@ -248,16 +267,23 @@ export class ConfigTable extends PageElement {
   private async add (): Promise<void> {
     const grid = this.grid
     if (!grid || this.disabled) return
-    const row = Object.fromEntries(this.fields.map(field => [field, null]))
+    const row = Object.fromEntries(this.fields.map(field => [field, null])) as Row
+    const filters = grid.getHeaderFilters()
+    for (const {field, value} of filters) {
+      if (isCategoryFilter(field) && value && this.fields.includes(field)) row[field] = String(value)
+    }
     const record = this.indexed(row)
     try {
-      grid.clearHeaderFilter()
-      grid.clearSort()
-      const added = await grid.addRow(record)
+      if (filters.some(({field, value}) => row[field] !== value)) {
+        this.previousFilters = filters
+        grid.clearHeaderFilter()
+      }
+      await grid.addRow(record)
       this.rows.push(row)
+      this.gridRows.push(record)
+      this.activeCount = grid.getRows('active').length
       this.changed()
-      await added.scrollTo('bottom', false)
-      added.getCell(this.fields[0]).edit()
+      await this.reveal(grid, {row, field: this.fields.find(field => row[field] == null) ?? this.fields[0]})
     } catch {
       this.error = 'The table could not show the new row.'
       this.requestUpdate()
@@ -270,19 +296,66 @@ export class ConfigTable extends PageElement {
     const id = Number(row.getIndex())
     const draft = this.draft.get(id)
     if (!draft) return
+    const index = this.rows.indexOf(draft)
     await row.delete()
-    this.rows.splice(this.rows.indexOf(draft), 1)
+    this.rows.splice(index, 1)
+    this.gridRows.splice(this.gridRows.findIndex(record => record[gridKey] === id), 1)
     this.draft.delete(id)
+    this.activeCount = this.grid?.getRows('active').length ?? null
+    this.deleted = {row: draft, index}
     this.changed()
+  }
+
+  private async undoDelete (): Promise<void> {
+    if (!this.grid || !this.deleted || this.disabled) return
+    const {row, index} = this.deleted
+    const next = this.gridRows[index]?.[gridKey]
+    const record = this.indexed(row)
+    await this.grid.addRow(record, next != null, next == null ? undefined : Number(next))
+    this.rows.splice(index, 0, row)
+    this.gridRows.splice(index, 0, record)
+    this.activeCount = this.grid.getRows('active').length
+    this.deleted = undefined
+    this.changed()
+  }
+
+  filter (fields: Row): void {
+    if (!this.grid) { this.pendingFilters = fields; return }
+    this.grid.clearHeaderFilter()
+    for (const [field, value] of Object.entries(fields)) {
+      if (this.fields.includes(field)) this.grid?.setHeaderFilterValue(field, display(value))
+    }
   }
 
   protected override render (): TemplateResult {
     return html`<div class="button-row config-table-toolbar">
-      <span class="muted">${this.rows.length} rows</span>
+      <span class="muted">${this.activeCount != null && this.activeCount !== this.rows.length ? `${this.activeCount} of ` : ''}${this.rows.length} rows</span>
+      ${this.deleted ? html`<button ?disabled=${this.disabled} @click=${() => { void this.undoDelete() }}>Undo delete</button>` : ''}
+      ${this.previousFilters?.length ? html`<button @click=${() => {
+        const filters = this.previousFilters ?? []
+        this.previousFilters = undefined
+        this.filter(Object.fromEntries(filters.map(({field, value}) => [field, value])))
+        this.requestUpdate()
+      }}>Restore filters</button>` : ''}
       <button type="button" ?disabled=${!this.grid || this.disabled} @click=${() => { void this.add() }}>Add row</button>
     </div>
-    <qg-table .rows=${this.gridRows} .columns=${this.columns} .label=${this.label}
-      @grid-ready=${(event: CustomEvent<Tabulator>) => { this.grid = event.detail; this.requestUpdate() }}
+    <qg-table .rows=${this.gridRows} .columns=${this.columns} .label=${this.label} .options=${this.gridOptions}
+      @grid-ready=${(event: CustomEvent<Tabulator>) => {
+        this.grid = event.detail
+        if (this.pendingFilters) {
+          this.filter(this.pendingFilters)
+          this.pendingFilters = undefined
+        }
+        this.requestUpdate()
+      }}
+      @grid-cell=${(event: CustomEvent<CellComponent>) => {
+        const row = this.draft.get(Number(event.detail.getRow().getIndex()))
+        if (row) this.dispatchEvent(new CustomEvent<Row>('config-row', { detail: row }))
+      }}
+      @grid-filtered=${(event: CustomEvent<string[]>) => {
+        this.activeCount = event.detail.length
+        this.requestUpdate()
+      }}
       @grid-edit=${(event: CustomEvent<CellComponent>) => this.edit(event.detail)}></qg-table>
     ${this.error ? html`<p class="notice error" role="alert">${this.error}</p>` : ''}`
   }

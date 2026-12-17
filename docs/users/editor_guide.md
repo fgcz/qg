@@ -161,7 +161,16 @@ start = ["blank", "NewStd_Mix", "pooledQC"]
 # ...
 ```
 
+## Inspect changes before saving
+
+Select a combination in **All Combinations** and use **Inspect** to open it in **Overview**. From there you can jump to its queue pattern, acquisition methods or QC layout. A selected QC row shows its well or tip range on a small plate map. **Formatting** shows an example path, and **Position** shows a formatted position from the last validated configuration.
+
+Each TOML editor has a section selector and folding controls. Cursor position and undo history stay available when switching tabs. Editable tables show the filtered row count. **Add row** can prefill values from exact filters. If an incomplete row would be hidden, use **Restore filters** after editing it. **Undo delete** restores the last row removed in that table.
+
 ## Validate and Save
+
+**Validate** checks the current draft and updates Overview and All Combinations from the same snapshot. If validation fails, the summary lists affected sections. Select an issue to open its cell or TOML location when available. Check the changed sections summary before saving or submitting for review. If another revision was saved since you opened the editor, copy the draft before reloading.
+
 
 1.  Click **Validate** above the tabs. It checks sample references, pattern coverage by QC layouts, common method names, and technology-specific output columns. Also check that the instrument, sampler, plate layout, output format, and methods file named in your changes all exist, and that the default pattern is available for the intended combination. Some of these references are resolved when loading the configuration or building a queue.
 2.  If validation passes, click **Save all** to write changes to disk, or **Submit for review** in review mode.
