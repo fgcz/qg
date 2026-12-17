@@ -5,7 +5,7 @@ import re
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.gui.queue_browser import choose, expect_included, open_portal, parameters, tab, vanquish
+from tests.gui.queue_browser import choose, expect_included, open_portal, parameters, select_order, tab, vanquish
 
 pytestmark = pytest.mark.bfabric
 CHILD_ORDER = {"entity_id": 37170, "entity_class": "Order", "scenario": "scenario_child_samples"}
@@ -80,11 +80,9 @@ def test_selected_orders_stay_at_the_top_through_sorting_and_filtering(page: Pag
     first.press("Space")
     expect(checkboxes.first).to_have_attribute("aria-label", "Select order 37181")
     expect(first).to_be_focused()
-    search = page.get_by_label("Find an order or project", exact=True)
-    search.fill("37180")
+    select_order(page, 37180)
     expect(first).to_be_checked()
-    second.check()
-    search.clear()
+    expect(second).to_be_checked()
 
     order_header = grid.get_by_role("columnheader", name=re.compile("^Container ID"))
     order_title = order_header.get_by_text("Container ID", exact=True)
@@ -339,7 +337,6 @@ def test_checked_order_stays_under_headers_when_the_body_scrolls(page: Page, por
 
     page.route("**/api/orders", extend_orders)
     open_portal(page, portal_url, 37180)
-    page.get_by_label("Find an order or project").clear()
     grid = page.get_by_role("grid", name="Orders and projects")
     selected = grid.get_by_role("checkbox", name="Select order 37180", exact=True)
     expect(selected).to_be_checked()
@@ -385,3 +382,34 @@ def test_desktop_collapsed_order_input_shows_the_target_and_queue_rows(page: Pag
     expect(page.get_by_label("Upload target", exact=True)).to_be_in_viewport()
     table = page.get_by_role("grid", name="Formatted queue")
     expect(table.get_by_role("row").nth(5)).to_be_in_viewport(ratio=0.99)
+
+
+def test_header_refresh_keeps_the_order_column_filter(page: Page, portal_url: str):
+    page.set_viewport_size({"width": 1366, "height": 768})
+    open_portal(page, portal_url, 37180)
+    section = page.get_by_role("region", name="Sample input")
+    expect(section.get_by_label("Find an order or project", exact=True)).to_have_count(0)
+    refresh = section.get_by_role("button", name="Refresh projects", exact=True)
+    jump = section.get_by_role("link", name="Jump to results", exact=True)
+    expect(refresh).to_be_visible()
+    assert refresh.bounding_box()["x"] > jump.bounding_box()["x"]
+
+    grid = section.get_by_role("grid", name="Orders and projects")
+    column_filter = grid.get_by_label("Filter Container ID", exact=True)
+    column_filter.press_sequentially("37181")
+    selected = grid.get_by_role("checkbox", name="Select order 37180", exact=True)
+    match = grid.get_by_role("checkbox", name="Select order 37181", exact=True)
+    expect(grid.get_by_role("checkbox")).to_have_count(2)
+    rows = page.request.get(f"{portal_url}api/orders").json()
+    page.route("**/api/orders/refresh", lambda route: route.fulfill(status=500, json={"detail": "Test refresh error"}))
+    refresh.click()
+    expect(section.get_by_role("alert")).to_contain_text("Use Refresh projects to try again")
+
+    page.unroute("**/api/orders/refresh")
+    page.route("**/api/orders/refresh", lambda route: route.fulfill(json=rows))
+    refresh.click()
+    expect(section.get_by_role("alert")).to_have_count(0)
+    expect(column_filter).to_have_value("37181")
+    expect(grid.get_by_role("checkbox")).to_have_count(2)
+    expect(selected).to_be_checked()
+    expect(match).not_to_be_checked()

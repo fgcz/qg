@@ -71,6 +71,7 @@ export class QueuePage extends PageElement {
   private lastRun: Run | null = null
   private lastOrders: number[] = []
   private ordersError = ''
+  private ordersLoading = false
   private sourceFailure: 'selection' | 'samples' | '' = ''
   private expired = false
   private sourceError = ''
@@ -112,7 +113,6 @@ export class QueuePage extends PageElement {
 
   private orders: Row[] = []
   private selectedOrders: number[] = []
-  private orderFilter = ''
   private source = ''
   private orderSelection: OrderSelection | null = null
   private platesAsVials = false
@@ -435,6 +435,8 @@ export class QueuePage extends PageElement {
   }
 
   private async loadOrders (refresh: boolean): Promise<void> {
+    if (this.ordersLoading) return
+    this.ordersLoading = true
     this.ordersError = ''
     this.requestUpdate()
     try {
@@ -445,8 +447,10 @@ export class QueuePage extends PageElement {
     } catch (error) {
       this.expired = error instanceof RequestError && [401, 403].includes(error.status)
       this.ordersError = message(error)
+    } finally {
+      this.ordersLoading = false
+      this.requestUpdate()
     }
-    this.requestUpdate()
   }
 
   private async loadOrderSelection (): Promise<void> {
@@ -749,13 +753,12 @@ export class QueuePage extends PageElement {
 
   private orderGrid (data: PortalBootstrap): TemplateResult {
     const areas = data.technology[this.selection.tech_area ?? '']?.areas ?? []
-    const query = this.orderFilter.trim().toLowerCase()
+    const fields = Object.keys(this.orders[0] ?? {})
     const positions = new Map(this.selectedOrders.map((id, index) => [id, index]))
     const rows = this.orders.filter(row => {
       const id = Number(row['Container ID'])
       const matchesArea = id === data.launch_id || !areas.length || areas.includes(display(row.Area))
-      return positions.has(id) || (matchesArea &&
-        (!query || Object.values(row).some(value => display(value).toLowerCase().includes(query))))
+      return positions.has(id) || matchesArea
     })
       .map(row => {
         const id = Number(row['Container ID'])
@@ -763,7 +766,7 @@ export class QueuePage extends PageElement {
       })
     rows.sort((a, b) => Number(a[gridPinOrder] ?? Infinity) - Number(b[gridPinOrder] ?? Infinity))
     return html`<qg-table class="orders-grid" label="Orders and projects" .rows=${rows}
-      .columns=${guard([this.orders], () => [
+      .columns=${guard([fields.join()], () => [
         checkboxColumn('Select', row => this.selectedOrders.includes(Number(row[gridKey])),
           row => `Select order ${row[gridKey]}`, (row, selected) => {
             const id = Number(row[gridKey])
@@ -771,7 +774,7 @@ export class QueuePage extends PageElement {
               ? [...this.selectedOrders, id] : this.selectedOrders.filter(value => value !== id)
             void this.loadOrderSelection()
           }),
-        ...Object.keys(this.orders[0] ?? {}).map(field => ({
+        ...fields.map(field => ({
           ...gridColumn(field),
           headerFilterFunc: (filter: unknown, value: unknown, row: Row) => typeof row[gridPinOrder] === 'number' ||
             (value != null && String(value).toLowerCase().includes(String(filter).toLowerCase()))
@@ -784,15 +787,11 @@ export class QueuePage extends PageElement {
   }
 
   private orderBrowser (data: PortalBootstrap): TemplateResult {
-    return html`<div class="filters">
-      ${textField('Find an order or project', this.orderFilter, value => { this.orderFilter = value; this.requestUpdate() })}
-      <button @click=${() => { void this.loadOrders(true) }}>Refresh projects</button>
-      ${this.selectedOrders.length ? html`<span>Selected · ${this.selectedOrders.join(', ')}</span>
-        <button @click=${() => { this.selectedOrders = []; void this.loadOrderSelection() }}>Clear selection</button>` : nothing}
-    </div>
-    ${this.ordersError ? html`${alert(this.expired ? 'Access expired. Reopen Queue Generator from B-Fabric.' : 'Could not load orders.')}
-      ${this.expired ? nothing : html`<button @click=${() => { void this.loadOrders(true) }}>Retry refreshing orders</button>`}` : nothing}
-    ${guard([data, this.orders, this.selection.tech_area, this.orderFilter, this.selectedOrders], () => this.orderGrid(data))}`
+    return html`${this.selectedOrders.length ? html`<div class="button-row">
+      <span>Selected · ${this.selectedOrders.join(', ')}</span>
+      <button @click=${() => { this.selectedOrders = []; void this.loadOrderSelection() }}>Clear selection</button>
+    </div>` : nothing}
+    ${guard([data, this.orders, this.selection.tech_area, this.selectedOrders], () => this.orderGrid(data))}`
   }
 
   private portalSource (data: PortalBootstrap): TemplateResult {
@@ -1082,8 +1081,15 @@ export class QueuePage extends PageElement {
                 section?.focus({preventScroll: true})
                 section?.scrollIntoView({block: 'start'})
               }}>Jump to results</a>
+              ${data.mode === 'portal' && data.employee ? html`
+                <button ?disabled=${this.ordersLoading} @click=${() => { void this.loadOrders(true) }}>
+                  Refresh projects
+                </button>` : nothing}
             </div>
           </div>
+          ${this.ordersError ? alert(this.expired
+            ? 'Access expired. Reopen Queue Generator from B-Fabric.'
+            : 'Could not load orders. Use Refresh projects to try again.') : nothing}
           <div ?hidden=${this.sourceCollapsed}>${data.mode === 'portal' ? this.portalSource(data) : this.localSource(data)}</div>
           ${this.sourceLoading ? html`<p class="status" role="status">Loading samples…</p>` : nothing}
           ${this.incompletePlate ? nothing : this.sourceFailure ? html`

@@ -17,8 +17,13 @@ def tab(page: Page, name: str) -> None:
 
 
 def select_order(page: Page, container: int) -> None:
-    page.get_by_label("Find an order or project").fill(str(container))
-    page.get_by_role("checkbox", name=f"Select order {container}", exact=True).check()
+    grid = page.get_by_role("grid", name="Orders and projects")
+    column_filter = grid.get_by_label("Filter Container ID", exact=True)
+    column_filter.fill(str(container))
+    column_filter.press("Enter")
+    grid.get_by_role("checkbox", name=f"Select order {container}", exact=True).check()
+    column_filter.fill("")
+    column_filter.press("Enter")
 
 
 def open_portal(page: Page, url: str, *containers: int, technology: str = "Proteomics") -> None:

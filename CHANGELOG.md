@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Create missing configuration entries from unresolved table references and return to the original cell.
 
 ### Changed
+- Use the order table's column filters and show Refresh projects beside Jump to results.
 - Keep queue seeds, the active view and table settings through edits, and provide explicit reshuffling and saved-run input modes.
 - Pin checked B-Fabric orders under the table headers, and add compact queue controls, linked plot details and run statistics.
 - Refresh configuration summaries after validation and save, and link validation issues to table cells or TOML lines.
