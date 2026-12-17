@@ -16,7 +16,7 @@ import type { Selection } from './choices.ts'
 import { editingSteps, EditorReferences, editorLocations } from './editor-references.ts'
 import type { EditorLocation } from './editor-references.ts'
 import { referenceCompletions } from './toml-references.ts'
-import { alert, display, PageElement, select, tabBar, textField } from './ui.ts'
+import { alert, display, masthead, PageElement, select, tabBar, textField } from './ui.ts'
 
 const sections = [
   'Overview', 'Queue Patterns', 'Samples', 'QC Layouts Well', 'QC Layouts Tip', 'Instrument Config',
@@ -520,9 +520,7 @@ export class ConfigEditor extends PageElement {
     const mode = this.data.editor_mode
     const label = mode === 'preview' ? 'Preview mode' : mode === 'save' ? 'Save mode' : 'GitLab review'
     const visit = this.visits.at(-1)
-    return html`<header class="masthead"><div class="brand"><strong>qg</strong><span>Configuration Editor</span></div>
-      <span class="session">${label}${this.data.login ? ` · ${this.data.login}` : ''}</span>
-    </header>
+    return html`${masthead('Configuration Editor', this.data.login ? `${label} · ${this.data.login}` : label)}
     <main class="editor-workspace">
       <section class="panel editor-actions">
         ${mode === 'review' && !this.data.review_error ? textField('Change description', this.description, value => {

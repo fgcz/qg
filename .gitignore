@@ -47,4 +47,6 @@ docs/*docx
 # Browser client
 /web/node_modules/
 !/web/index.html
+!/web/src/assets/fgcz-logo.png
 !/src/qg/web/static/index.html
+!/src/qg/web/static/assets/fgcz-logo-*.png

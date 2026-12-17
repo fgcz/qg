@@ -6,7 +6,7 @@ import './app.css'
 import { get, message, RequestError } from './api.ts'
 import type { Bootstrap } from './api.ts'
 import './queue.ts'
-import { alert, PageElement } from './ui.ts'
+import { alert, masthead, PageElement } from './ui.ts'
 
 class App extends PageElement {
   static override properties = { data: {state: true}, error: {state: true} }
@@ -34,7 +34,7 @@ class App extends PageElement {
   protected override render (): TemplateResult {
     if (this.data?.mode === 'editor') return html`<qg-editor .data=${this.data}></qg-editor>`
     if (this.data) return html`<qg-queue .data=${this.data}></qg-queue>`
-    return html`<header class="masthead"><div class="brand"><strong>qg</strong><span>Queue Generator</span></div></header>
+    return html`${masthead('Queue Generator')}
       <main class="startup">${this.error ? html`${alert(this.error)}${this.expired ? nothing : html`<button @click=${this.load}>Retry</button>`}` : html`<p role="status">Loading configuration…</p>`}</main>`
   }
 }

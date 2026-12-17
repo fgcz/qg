@@ -495,3 +495,24 @@ end = ["QC01"]
     sample.get_by_role("button", name=re.compile("^Delete row")).click()
     page.get_by_role("button", name="Undo delete", exact=True).click()
     expect(sample).to_be_visible()
+
+
+@pytest.mark.parametrize(
+    ("app_fixture", "title"),
+    [
+        ("local_url", "Queue Generator"),
+        ("preview_url", "Configuration Editor"),
+        pytest.param("portal_url", "Queue Generator", marks=pytest.mark.bfabric),
+    ],
+)
+def test_header_shows_packaged_fgcz_logo_on_narrow_screens(
+    page: Page, request: pytest.FixtureRequest, app_fixture: str, title: str
+):
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(request.getfixturevalue(app_fixture))
+    header = page.get_by_role("banner")
+    expect(header.get_by_text(title, exact=True)).to_be_visible()
+    logo = header.get_by_role("img", name="Functional Genomics Center Zurich (FGCZ)", exact=True)
+    expect(logo).to_be_in_viewport()
+    expect(logo).to_have_js_property("naturalWidth", 375)
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390

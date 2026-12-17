@@ -17,7 +17,7 @@ import './samples.ts'
 import './chart.ts'
 import { checkboxColumn, gridColumn, gridKey, gridPinOrder } from './table.ts'
 import type { GridOptions } from './table.ts'
-import { alert, display, PageElement, select, tabBar, textField } from './ui.ts'
+import { alert, display, masthead, PageElement, select, tabBar, textField } from './ui.ts'
 
 type Bootstrap = LocalBootstrap | PortalBootstrap
 type Placement = { on_plate: number, in_storage: number, loose: number, derived: number }
@@ -1061,9 +1061,7 @@ export class QueuePage extends PageElement {
   protected override render (): TemplateResult {
     const data = this.data
     const availableTabs = this.replaying ? tabs.filter(tab => tab !== 'Edit samples' && tab !== 'Valid combinations') : tabs
-    return html`<header class="masthead"><div class="brand"><strong>qg</strong><span>Queue Generator</span></div>
-      <span class="session">${data.mode === 'portal' ? `${data.user} · ${data.instance}` : `Standalone · v${data.version}`}</span>
-    </header>
+    return html`${masthead('Queue Generator', data.mode === 'portal' ? `${data.user} · ${data.instance}` : `Standalone · v${data.version}`)}
     <main class="workspace">
       <section class="panel sources" aria-label="Sample input">
           <div class="result-bar source-header">

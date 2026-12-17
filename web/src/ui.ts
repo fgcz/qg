@@ -4,11 +4,20 @@ import { live } from 'lit/directives/live.js'
 import { repeat } from 'lit/directives/repeat.js'
 
 import type { Cell } from './api.ts'
+import fgczLogo from './assets/fgcz-logo.png'
 
 export class PageElement extends LitElement {
   protected override createRenderRoot (): HTMLElement {
     return this
   }
+}
+
+export function masthead (title: string, session?: string): TemplateResult {
+  return html`<header class="masthead">
+    <div class="brand"><strong>qg</strong><span>${title}</span></div>
+    ${session ? html`<span class="session">${session}</span>` : nothing}
+    <img class="masthead-logo" src=${fgczLogo} alt="Functional Genomics Center Zurich (FGCZ)" width="375" height="209">
+  </header>`
 }
 
 export function select (
